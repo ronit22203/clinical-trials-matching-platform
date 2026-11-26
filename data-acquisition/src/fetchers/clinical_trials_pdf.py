@@ -46,6 +46,8 @@ class ClinicalTrialsFetcher(BaseFetcher):
         self._last_call_time: float = 0
         self._calls_this_minute: int = 0
         self._minute_start: float = time.time()
+        # nct_id -> {"protocol": filename, "results": filename}
+        self._documents: dict[str, dict[str, str]] = {}
 
         # Validate required config sections exist
         self._validate_config()
@@ -173,10 +175,12 @@ class ClinicalTrialsFetcher(BaseFetcher):
         client = await self._get_client()
         url = f"{self.base_url}{self.search_endpoint}"
 
-        # Build query parameters - ALL from config
+        # Build query parameters - ALL from config.
+        # Restrict to studies that actually upload a protocol PDF. The CDN
+        # filename comes from largeDocs, not from Prot_{nct_id}.pdf.
         params = {
-            "query.term": query,
-            "pageSize": max_results,
+            "query.term": self._with_protocol_filter(query),
+            "pageSize": min(max(max_results, 1) * 2, 1000),
             "countTotal": "true",
         }
 
@@ -197,11 +201,14 @@ class ClinicalTrialsFetcher(BaseFetcher):
             for study in studies:
                 protocol = study.get("protocolSection", {})
                 record = self._parse_study(protocol)
-                if record:
+                if not record:
+                    continue
+                self._index_documents(record.nct_id, study)
+                if self._documents.get(record.nct_id):
                     records.append(record)
 
             logger.info(f"Found {len(records)} studies")
-            return records
+            return records[:max_results]
 
         except httpx.HTTPStatusError as e:
             logger.error(f"HTTP error during search: {e}")
@@ -243,6 +250,68 @@ class ClinicalTrialsFetcher(BaseFetcher):
             logger.warning(f"Failed to parse study: {e}")
             return None
 
+    @staticmethod
+    def _with_protocol_filter(query: str) -> str:
+        """Keep the caller's query and require an uploaded protocol document."""
+        if "AREA[" in query:
+            return query
+        stripped = query.strip() or "clinical trials"
+        return f"({stripped}) AND AREA[LargeDocHasProtocol]true"
+
+    def _index_documents(self, nct_id: str, study: dict[str, Any]) -> None:
+        """Map protocol and results downloads to the filenames the API returns."""
+        docs = (
+            study.get("documentSection", {})
+            .get("largeDocumentModule", {})
+            .get("largeDocs")
+            or []
+        )
+        chosen: dict[str, str] = {}
+        for doc in docs:
+            if not isinstance(doc, dict):
+                continue
+            filename = str(doc.get("filename") or "").strip()
+            label = str(doc.get("label") or "").lower()
+            if not filename.lower().endswith(".pdf"):
+                continue
+            if "protocol" in label or filename.lower().startswith("prot"):
+                chosen.setdefault("protocol", filename)
+            elif "result" in label or filename.lower().startswith("result"):
+                chosen.setdefault("results", filename)
+        self._documents[nct_id] = chosen
+
+    def _pdf_url(self, nct_id: str, pdf_type: str, filename: str) -> str:
+        pattern = self.pdf_patterns.get(pdf_type, "")
+        last_two = nct_id[-2:] if len(nct_id) >= 2 else nct_id
+        return pattern.format(nct_id=nct_id, last_two=last_two, filename=filename)
+
+    def preview_url(self, nct_id: str, pdf_type: str) -> str:
+        """URL that a dry run would download. Empty when the study has no file."""
+        filename = self._documents.get(nct_id, {}).get(pdf_type)
+        if not filename:
+            return f"<no {pdf_type} document for {nct_id}>"
+        return self._pdf_url(nct_id, pdf_type, filename)
+
+    async def _ensure_documents(self, nct_id: str) -> dict[str, str]:
+        """Use filenames captured during search, or load the study once."""
+        cached = self._documents.get(nct_id)
+        if cached is not None:
+            return cached
+
+        await self._enforce_rate_limit()
+        client = await self._get_client()
+        response = await client.get(f"{self.base_url}{self.search_endpoint}/{nct_id}")
+        if response.status_code == 404:
+            self._documents[nct_id] = {}
+            return {}
+        response.raise_for_status()
+        study = response.json()
+        if "protocolSection" not in study:
+            studies = study.get("studies") or []
+            study = studies[0] if studies else {}
+        self._index_documents(nct_id, study)
+        return self._documents.get(nct_id, {})
+
     async def fetch_pdf(
         self, nct_id: str, pdf_type: str = "protocol", temp_dir: Optional[Path] = None
     ) -> Optional[FetchResult]:
@@ -261,15 +330,24 @@ class ClinicalTrialsFetcher(BaseFetcher):
             logger.error(f"Invalid pdf_type: {pdf_type}")
             return None
 
-        # Build PDF URL
-        pattern_key = pdf_type
-        pattern = self.pdf_patterns.get(pattern_key)
-
+        pattern = self.pdf_patterns.get(pdf_type)
         if not pattern:
             logger.error(f"No PDF pattern found for {pdf_type}")
             return None
 
-        pdf_url = self._format_url(pattern, nct_id)
+        documents = await self._ensure_documents(nct_id)
+        filename = documents.get(pdf_type)
+        if not filename:
+            logger.warning(f"No {pdf_type} PDF available for {nct_id}")
+            return FetchResult(
+                nct_id=nct_id,
+                pdf_type=pdf_type,
+                pdf_path=Path(temp_dir or "/tmp") / f"{nct_id}_{pdf_type}.pdf",
+                success=False,
+                error="PDF not available (404)",
+            )
+
+        pdf_url = self._pdf_url(nct_id, pdf_type, filename)
 
         # Create temp directory if not provided
         if temp_dir is None:
@@ -298,6 +376,16 @@ class ClinicalTrialsFetcher(BaseFetcher):
                 )
 
             response.raise_for_status()
+
+            if not response.content.startswith(b"%PDF-"):
+                logger.error(f"{nct_id}: download was not a PDF")
+                return FetchResult(
+                    nct_id=nct_id,
+                    pdf_type=pdf_type,
+                    pdf_path=temp_file,
+                    success=False,
+                    error="Response was not a PDF",
+                )
 
             # Write PDF to temp file
             temp_file.write_bytes(response.content)
@@ -379,9 +467,7 @@ class ClinicalTrialsFetcher(BaseFetcher):
         if fetch_result.fallback_reason:
             metadata["fallback_reason"] = fetch_result.fallback_reason
 
-        # Add source URL
-        pattern = self.pdf_patterns.get(pdf_type, "")
-        metadata["source_url"] = self._format_url(pattern, record.nct_id)
+        metadata["source_url"] = self.preview_url(record.nct_id, pdf_type)
 
         return metadata
 

@@ -195,7 +195,9 @@ async def run(
             if dry_run:
                 # Build a best-effort preview URL without downloading
                 api_cfg = source_cfg.get("api", {})
-                if "pdf_patterns" in api_cfg:
+                if hasattr(fetcher, "preview_url"):
+                    url = fetcher.preview_url(nct_id, pdf_type)
+                elif "pdf_patterns" in api_cfg:
                     # ClinicalTrials / PubMed style
                     pattern = api_cfg["pdf_patterns"].get(pdf_type, "")
                     last_two = nct_id[-2:] if len(nct_id) >= 2 else nct_id

@@ -320,8 +320,8 @@ data_acquisition:
         base_url: https://clinicaltrials.gov
         search_endpoint: /api/v2/studies
         pdf_patterns:
-          protocol: https://clinicaltrials.gov/ProvidedDocs/{last_two}/{nct_id}/Prot_{nct_id}.pdf
-          results: https://clinicaltrials.gov/ProvidedDocs/{last_two}/{nct_id}/Results_{nct_id}.pdf
+          protocol: https://cdn.clinicaltrials.gov/large-docs/{last_two}/{nct_id}/{filename}
+          results: https://cdn.clinicaltrials.gov/large-docs/{last_two}/{nct_id}/{filename}
         timeout_seconds: 30
         max_retries: 3
         user_agent: Multi-Cloud-GraphRAG/1.0 (https://github.com/YOUR-USERNAME/data-acquisition-multicloud)
