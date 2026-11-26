@@ -17,14 +17,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
+from contextlib import asynccontextmanager
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.security import OAuth2PasswordRequestForm
@@ -37,14 +39,24 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 # ── Auth ──────────────────────────────────────────────────────────────────────
 
 from .auth import create_access_token, verify_password, verify_token  # noqa: E402
-from .config import _load_dotenv  # noqa: E402
+from .config import _load_dotenv, load_config  # noqa: E402
+from .demo_limits import enforce as enforce_demo_limit  # noqa: E402
 
 # Load .env.local at startup so AUTH_* vars are available before any request.
 _load_dotenv()
 
 # ── App ───────────────────────────────────────────────────────────────────────
 
-app = FastAPI(title="Clinical Agents Reasoning API", version="0.1.0")
+@asynccontextmanager
+async def _demo_lifespan(_app: FastAPI) -> Any:
+    """Load embedder and reranker before the first recruiter query."""
+    flag = os.environ.get("DEMO_WARMUP_ON_START", "").strip().lower()
+    if flag in {"1", "true", "yes"}:
+        _start_agent_warmup()
+    yield
+
+
+app = FastAPI(title="Clinical Agents Reasoning API", version="0.1.0", lifespan=_demo_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -104,6 +116,45 @@ def _start_agent_warmup() -> None:
             logger.exception("Agent warm-up failed; the next query will retry")
 
     _agent_warmup_task.add_done_callback(_consume_result)
+
+
+def _client_ip(request: Request) -> str:
+    if os.environ.get("DEMO_TRUST_PROXY", "").strip() == "1":
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded.strip():
+            return forwarded.split(",")[0].strip()
+    if request.client is None or not request.client.host:
+        return "unknown"
+    return request.client.host
+
+
+def _enforce_demo_limit(request: Request, bucket: str) -> None:
+    decision = enforce_demo_limit(bucket, _client_ip(request))
+    if decision.allowed:
+        return
+    window = decision.window or "minute"
+    raise HTTPException(
+        status_code=429,
+        detail={
+            "code": "rate_limited",
+            "message": f"Demo {bucket} limit reached for this {window}. Try again shortly.",
+            "retryable": True,
+        },
+        headers={"Retry-After": str(decision.retry_after_seconds or 60)},
+    )
+
+
+def _ensure_demo_target(target: str) -> None:
+    names = [item.name for item in load_config().graphrag.retrieval_targets]
+    if names and target not in names:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "retrieval_target_disabled",
+                "message": "This demo answers from the literature collection only.",
+                "retryable": False,
+            },
+        )
 
 
 # ── Evidence cache: opaque IDs prevent cross-context synthesis reuse ──────────
@@ -187,10 +238,19 @@ def _graphrag_to_matches(evidence: dict) -> list[dict]:
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 
+@app.get("/api/live")
+async def live() -> JSONResponse:
+    """Process liveness. Does not call the synthesis provider."""
+    return JSONResponse({"status": "ok"})
+
+
 @app.post("/api/auth/login")
-async def login(form: OAuth2PasswordRequestForm = Depends()) -> JSONResponse:
+async def login(
+    request: Request,
+    form: OAuth2PasswordRequestForm = Depends(),
+) -> JSONResponse:
     """Issue a JWT access token for valid username/password credentials."""
-    import os
+    _enforce_demo_limit(request, "login")
 
     expected_user = os.environ.get("AUTH_USERNAME", "").strip()
     expected_hash = os.environ.get("AUTH_PASSWORD_HASH", "").strip()
@@ -226,6 +286,7 @@ async def login(form: OAuth2PasswordRequestForm = Depends()) -> JSONResponse:
 
 @app.post("/api/match")
 async def match(
+    request: Request,
     query: str = Form(...),
     target: Literal["literature", "patient_context"] = Form(default="literature"),
     source: str | None = Form(default=None),
@@ -235,6 +296,8 @@ async def match(
     _user: str = Depends(verify_token),
 ) -> JSONResponse:
     """Phase 1 — GraphRAG hybrid retrieval. Returns matches for the UI."""
+    _enforce_demo_limit(request, "query")
+    _ensure_demo_target(target)
     if target == "patient_context" and not source:
         raise HTTPException(
             status_code=422,
@@ -516,12 +579,15 @@ async def heatmap(query: str, chunk_index: int = 0, _user: str = Depends(verify_
 
 @app.get("/api/debug/subgraph/{entity:path}")
 async def subgraph(
+    request: Request,
     entity: str,
     target: Literal["literature", "patient_context"] = "literature",
     source_slug: str | None = None,
     _user: str = Depends(verify_token),
 ) -> JSONResponse:
     """Return 1-hop Neo4j neighbourhood for an entity (D3 force-graph format)."""
+    _enforce_demo_limit(request, "query")
+    _ensure_demo_target(target)
     if target == "patient_context" and not source_slug:
         raise HTTPException(status_code=422, detail="source_slug is required")
     agent = await _get_agent()
@@ -627,8 +693,13 @@ def _sse_event(payload: dict[str, Any]) -> str:
 
 
 @app.post("/api/synthesis")
-async def synthesis(req: SynthesisRequest, _user: str = Depends(verify_token)) -> JSONResponse:
+async def synthesis(
+    request: Request,
+    req: SynthesisRequest,
+    _user: str = Depends(verify_token),
+) -> JSONResponse:
     """Phase 2 — LLM synthesis. Uses cached GraphRAG evidence if available."""
+    _enforce_demo_limit(request, "query")
     agent = await _get_agent()
     loop = asyncio.get_event_loop()
 
@@ -675,8 +746,13 @@ async def synthesis(req: SynthesisRequest, _user: str = Depends(verify_token)) -
 
 
 @app.post("/api/synthesis/stream")
-async def synthesis_stream(req: SynthesisStreamRequest, _user: str = Depends(verify_token)) -> StreamingResponse:
+async def synthesis_stream(
+    request: Request,
+    req: SynthesisStreamRequest,
+    _user: str = Depends(verify_token),
+) -> StreamingResponse:
     """Stream grounded synthesis tokens for one exact cached evidence result."""
+    _enforce_demo_limit(request, "query")
     agent = await _get_agent()
     evidence = _require_cached_evidence(req.query, req.evidenceId)
     loop = asyncio.get_event_loop()

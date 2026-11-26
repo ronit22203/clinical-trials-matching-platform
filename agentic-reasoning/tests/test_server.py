@@ -1,6 +1,7 @@
 """FastAPI contract tests for synthesis availability and fallback metadata."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -15,7 +16,12 @@ from src.agent import (
     SynthesisStreamEvent,
 )
 from src import server
+from src.auth import verify_token
 from src.tools.graphrag import GraphRAGUnavailableError
+
+
+def _allow_test_user() -> str:
+    return "test-user"
 
 
 EVIDENCE: dict[str, Any] = {
@@ -49,14 +55,27 @@ def mock_agent() -> MagicMock:
 def client(
     monkeypatch: pytest.MonkeyPatch,
     mock_agent: MagicMock,
-) -> TestClient:
+) -> Iterator[TestClient]:
 
     async def get_agent() -> MagicMock:
         return mock_agent
 
     monkeypatch.setattr(server, "_get_agent", get_agent)
+    monkeypatch.setenv("DEMO_RETRIEVAL_TARGETS", "")
+    monkeypatch.setenv("DEMO_QUERY_PER_MINUTE", "")
+    monkeypatch.setenv("DEMO_QUERY_PER_DAY", "")
+    monkeypatch.setenv("DEMO_LOGIN_PER_MINUTE", "")
+    monkeypatch.setenv("DEMO_WARMUP_ON_START", "")
+    monkeypatch.setenv("LLM_MODEL", "ollama/medgemma:4b")
+    monkeypatch.setenv("LLM_FALLBACK_MODEL", "ollama/medgemma:4b")
     server._evidence_cache.clear()
-    return TestClient(server.app)
+    server.app.dependency_overrides[verify_token] = _allow_test_user
+    from src.demo_limits import LIMITER
+
+    LIMITER.reset()
+    with TestClient(server.app) as test_client:
+        yield test_client
+    server.app.dependency_overrides.pop(verify_token, None)
 
 
 def test_match_uses_vector_relevance_not_raw_reranker_score(
@@ -351,3 +370,41 @@ def test_synthesis_stream_rejects_query_mismatch(
 
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "evidence_mismatch"
+
+
+def test_match_rejects_patient_context_on_literature_demo(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEMO_RETRIEVAL_TARGETS", "literature")
+
+    response = client.post(
+        "/api/match",
+        data={
+            "query": "prescribed dosage",
+            "target": "patient_context",
+            "source": "Adobe Scan.pdf",
+            "source_slug": "Adobe Scan",
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "retrieval_target_disabled"
+
+
+def test_query_limit_returns_429(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.demo_limits import LIMITER
+
+    monkeypatch.setenv("DEMO_QUERY_PER_MINUTE", "1")
+    LIMITER.reset()
+
+    first = client.post("/api/match", data={"query": "one"})
+    second = client.post("/api/match", data={"query": "two"})
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+    assert second.json()["detail"]["code"] == "rate_limited"
+    assert second.headers["retry-after"] == "60"
