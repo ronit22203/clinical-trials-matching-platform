@@ -181,8 +181,8 @@ class TestAgenticReasoningConfig:
     def test_reasoning_agent_has_explicit_fallback_and_retrieval_guardrails(self):
         agent = self._ar["agent"]
         graphrag = self._ar["graphrag"]["config"]
-        assert agent["model"] == "ollama/medgemma:4b"
-        assert agent["fallback_model"] == "ollama/medgemma:4b"
+        assert agent["model"] == "${LLM_MODEL:-ollama/medgemma:4b}"
+        assert agent["fallback_model"] == "${LLM_FALLBACK_MODEL:-ollama/medgemma:4b}"
         assert agent["health_check_timeout_seconds"] > 0
         assert graphrag["scope"] == "literature"
         assert graphrag["retrieval_targets"] == [

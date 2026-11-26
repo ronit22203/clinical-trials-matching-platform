@@ -61,7 +61,8 @@ def test_health_accepts_usable_model_list(
     assert isinstance(health, LLMHealth)
     assert health.available is True
     assert health.detail is None
-    client.get.assert_called_once_with(expected_url)
+    client.get.assert_called_once()
+    assert client.get.call_args.args == (expected_url,)
 
 
 @pytest.mark.parametrize(
@@ -211,6 +212,45 @@ def test_ollama_build_keeps_explicit_num_predict() -> None:
 
     assert chat.call_args.kwargs["num_predict"] == 256
     assert "max_tokens" not in chat.call_args.kwargs
+
+
+def test_sglang_build_sends_llm_api_key_and_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    monkeypatch.setenv("SGLANG_BASE_URL", "https://token-factory.example/v1")
+
+    with patch("langchain_openai.ChatOpenAI") as chat:
+        build_llm("sglang/Qwen/Qwen3-8B", max_tokens=32)
+
+    kwargs = chat.call_args.kwargs
+    assert kwargs["model"] == "Qwen/Qwen3-8B"
+    assert kwargs["base_url"] == "https://token-factory.example/v1"
+    assert kwargs["api_key"] == "sk-test"
+    assert kwargs["max_tokens"] == 32
+
+
+def test_sglang_health_sends_bearer_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    monkeypatch.setenv("SGLANG_BASE_URL", "https://token-factory.example/v1")
+
+    health, client = _check_with_payload(
+        "sglang/Qwen/Qwen3-8B",
+        {"data": [{"id": "Qwen/Qwen3-8B"}]},
+    )
+
+    assert health.available is True
+    client.get.assert_called_once_with(
+        "https://token-factory.example/v1/models",
+        headers={"Authorization": "Bearer sk-test"},
+    )
+
+
+def test_sglang_without_api_key_stays_unauthenticated(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+
+    with patch("langchain_openai.ChatOpenAI") as chat:
+        build_llm("sglang/qwen3-8b")
+
+    assert chat.call_args.kwargs["api_key"] == "none"
 
 
 def test_openai_compatible_build_keeps_max_tokens() -> None:

@@ -9,8 +9,10 @@ Supported providers
                    Enforces JSON mode via response_format when model_params includes it.
 - ``ollama/…``   — local Ollama server (default: http://localhost:11434)
                    Override via LLM_BASE_URL (preferred) or OLLAMA_BASE_URL (legacy).
-- ``sglang/…``   — SGLang OpenAI-compatible server (default: http://localhost:30000/v1)
-                   Override via SGLANG_BASE_URL environment variable.
+- ``sglang/…``   — SGLang or any OpenAI-compatible server (default: http://localhost:30000/v1)
+                   Override the base URL with SGLANG_BASE_URL.
+                   Send LLM_API_KEY as a bearer token when the server requires one
+                   (Packet Token Factory). Local SGLang keeps working when the key is unset.
 
 Fallback
 --------
@@ -162,6 +164,14 @@ def _unavailable_health(endpoint: LLMEndpoint, detail: str) -> LLMHealth:
     return LLMHealth(endpoint=endpoint, available=False, detail=detail)
 
 
+def _llm_api_key() -> str | None:
+    """Return a bearer token for OpenAI-compatible servers, if one is configured."""
+    value = os.getenv("LLM_API_KEY", "").strip()
+    if not value or value == "none":
+        return None
+    return value
+
+
 def resolve_llm_endpoint(model: str) -> LLMEndpoint:
     """Resolve a provider/model identifier to its configured local endpoint."""
     normalized = model.strip()
@@ -217,9 +227,13 @@ def resolve_llm_endpoint(model: str) -> LLMEndpoint:
 def check_llm_health(model: str, timeout_seconds: float = 2.0) -> LLMHealth:
     """Probe the provider's model listing without invoking a model."""
     endpoint = resolve_llm_endpoint(model)
+    request_kwargs: dict[str, object] = {}
+    api_key = _llm_api_key()
+    if api_key and endpoint.provider == "sglang":
+        request_kwargs["headers"] = {"Authorization": f"Bearer {api_key}"}
     try:
         with httpx.Client(timeout=timeout_seconds) as client:
-            response = client.get(endpoint.health_url)
+            response = client.get(endpoint.health_url, **request_kwargs)
         response.raise_for_status()
     except httpx.HTTPError as exc:
         detail = f"{type(exc).__name__}: {exc}"
@@ -316,7 +330,7 @@ def build_llm(model: str, **kwargs: Any) -> BaseChatModel:
         return ChatOpenAI(
             model=endpoint.model_name,
             base_url=endpoint.base_url,
-            api_key="none",
+            api_key=_llm_api_key() or "none",
             **params,
         )
 

@@ -815,8 +815,11 @@ data_acquisition:
         default: true
 agentic_reasoning:
   agent:
-    model: ollama/medgemma:4b
-    fallback_model: ollama/medgemma:4b
+    # LLM_MODEL / LLM_FALLBACK_MODEL use provider/model-name.
+    # Token Factory: sglang/<model id>, plus SGLANG_BASE_URL and LLM_API_KEY.
+    # Unset variables keep the local Ollama default.
+    model: ${LLM_MODEL:-ollama/medgemma:4b}
+    fallback_model: ${LLM_FALLBACK_MODEL:-ollama/medgemma:4b}
     health_check_timeout_seconds: 2
     context_window_tokens: 4096
     prompt_safety_margin_tokens: 256
@@ -847,6 +850,8 @@ agentic_reasoning:
       embedding_model: BAAI/bge-small-en-v1.5
       model_cache_dir: data/models
       scope: literature
+      # The hosted demo sets DEMO_RETRIEVAL_TARGETS=literature so queries
+      # stay on medical_papers. Local runs keep both targets.
       retrieval_targets:
       - name: patient_context
         collection: patient_context

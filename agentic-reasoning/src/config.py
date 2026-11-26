@@ -156,15 +156,49 @@ def _load_dotenv() -> None:
                 os.environ[key] = value
 
 
+def _resolve_env_token(token: str) -> str:
+    """Resolve ``NAME`` or ``NAME:-default``. An empty value uses the default."""
+    if ":-" in token:
+        name, default = token.split(":-", 1)
+        value = os.environ.get(name.strip())
+        if value is None or not value.strip():
+            return default
+        return value
+    return os.environ.get(token, "")
+
+
 def _expand_env_vars(obj: Any) -> Any:
-    """Recursively resolve ${VAR} patterns in config values."""
+    """Recursively resolve ${VAR} and ${VAR:-default} patterns in config values."""
     if isinstance(obj, str):
-        return re.sub(r"\$\{([^}]+)\}", lambda m: os.environ.get(m.group(1), ""), obj)
+        return re.sub(
+            r"\$\{([^}]+)\}",
+            lambda match: _resolve_env_token(match.group(1)),
+            obj,
+        )
     if isinstance(obj, dict):
         return {k: _expand_env_vars(v) for k, v in obj.items()}
     if isinstance(obj, list):
         return [_expand_env_vars(item) for item in obj]
     return obj
+
+
+def _demo_retrieval_targets(targets: list[RetrievalTarget]) -> list[RetrievalTarget]:
+    """Keep only names listed in DEMO_RETRIEVAL_TARGETS, when that variable is set."""
+    raw = os.environ.get("DEMO_RETRIEVAL_TARGETS", "").strip()
+    if not raw:
+        return targets
+    allowed = {part.strip() for part in raw.split(",") if part.strip()}
+    known = {target.name for target in targets}
+    missing = allowed - known
+    if missing:
+        raise ValueError(
+            "DEMO_RETRIEVAL_TARGETS names are not configured: "
+            + ", ".join(sorted(missing))
+        )
+    filtered = [target for target in targets if target.name in allowed]
+    if not filtered:
+        raise ValueError("DEMO_RETRIEVAL_TARGETS removed every retrieval target.")
+    return filtered
 
 
 def load_config(path: Path | None = None) -> AgentConfig:
@@ -181,11 +215,19 @@ def load_config(path: Path | None = None) -> AgentConfig:
 
     model_params_data = agent_section.get("model_params", {})
     graphrag_data = graphrag_section.get("config", graphrag_section)
+    health_timeout = agent_section.get("health_check_timeout_seconds", 2.0)
+    health_override = os.environ.get("LLM_HEALTH_TIMEOUT", "").strip()
+    if health_override:
+        health_timeout = float(health_override)
+    graphrag = GraphRAGConfig(**graphrag_data) if graphrag_data else GraphRAGConfig()
+    graphrag = graphrag.model_copy(
+        update={"retrieval_targets": _demo_retrieval_targets(graphrag.retrieval_targets)}
+    )
 
     return AgentConfig(
         model=agent_section.get("model", ar.get("defaults", {}).get("model", "lmstudio/qwen3-8b")),
         fallback_model=agent_section.get("fallback_model"),
-        health_check_timeout_seconds=agent_section.get("health_check_timeout_seconds", 2.0),
+        health_check_timeout_seconds=health_timeout,
         context_window_tokens=agent_section.get("context_window_tokens", 4096),
         prompt_safety_margin_tokens=agent_section.get(
             "prompt_safety_margin_tokens",
@@ -193,5 +235,5 @@ def load_config(path: Path | None = None) -> AgentConfig:
         ),
         system_prompt=agent_section.get("system_prompt", AgentConfig.model_fields["system_prompt"].default),
         model_params=ModelParams(**model_params_data) if model_params_data else ModelParams(),
-        graphrag=GraphRAGConfig(**graphrag_data) if graphrag_data else GraphRAGConfig(),
+        graphrag=graphrag,
     )
