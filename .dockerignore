@@ -1,0 +1,12 @@
+.git
+data
+**/.venv
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+benchmarking/results
+*.gguf
+*.safetensors
+secrets.env
+.env
+.env.local

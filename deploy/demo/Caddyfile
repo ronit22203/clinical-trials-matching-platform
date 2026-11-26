@@ -1,0 +1,24 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$DEMO_DOMAIN} {
+	encode gzip
+
+	handle /api/* {
+		reverse_proxy reasoning:8000 {
+			flush_interval -1
+			header_up X-Forwarded-For {remote_host}
+			transport http {
+				read_timeout 180s
+				write_timeout 180s
+			}
+		}
+	}
+
+	handle {
+		root * /srv/ui
+		try_files {path} /index.html
+		file_server
+	}
+}

@@ -1,0 +1,92 @@
+# Hosted demo. Public ports are 80 and 443 only.
+# Compose interpolation reads .env (no secrets that contain $).
+# The reasoning container reads secrets.env, where a bcrypt hash is safe.
+
+services:
+  caddy:
+    build:
+      context: .
+      dockerfile: deploy/demo/Dockerfile.ui
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DEMO_DOMAIN: ${DEMO_DOMAIN:?set DEMO_DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      reasoning:
+        condition: service_healthy
+
+  reasoning:
+    build:
+      context: .
+      dockerfile: deploy/demo/Dockerfile.reasoning
+    restart: unless-stopped
+    env_file:
+      - secrets.env
+    environment:
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set NEO4J_PASSWORD in .env}
+      QDRANT_URL: http://qdrant:6333
+      DEMO_RETRIEVAL_TARGETS: literature
+      DEMO_WARMUP_ON_START: "1"
+      DEMO_TRUST_PROXY: "1"
+      DEMO_QUERY_PER_MINUTE: ${DEMO_QUERY_PER_MINUTE:-12}
+      DEMO_QUERY_PER_DAY: ${DEMO_QUERY_PER_DAY:-400}
+      DEMO_LOGIN_PER_MINUTE: ${DEMO_LOGIN_PER_MINUTE:-10}
+      LLM_HEALTH_TIMEOUT: ${LLM_HEALTH_TIMEOUT:-15}
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    volumes:
+      - ./data/models:/app/data/models:ro
+      - ./data/artifacts:/app/data/artifacts:ro
+      - ./data/pdfs:/app/data/pdfs:ro
+    depends_on:
+      qdrant:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/live')"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 180s
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    restart: unless-stopped
+    volumes:
+      - ./data/qdrant:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:6333/healthz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  neo4j:
+    image: neo4j:5
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?set NEO4J_PASSWORD in .env}
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+    volumes:
+      - ./data/neo4j:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7474 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+
+volumes:
+  caddy_data:
+  caddy_config:

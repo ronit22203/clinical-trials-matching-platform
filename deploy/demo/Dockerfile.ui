@@ -1,0 +1,12 @@
+FROM node:20-bookworm-slim AS build
+
+WORKDIR /src
+COPY palantir-blueprint/package.json palantir-blueprint/package-lock.json ./
+RUN npm ci
+COPY palantir-blueprint/ ./
+RUN npm run build
+
+FROM caddy:2-alpine
+
+COPY --from=build /src/dist /srv/ui
+COPY deploy/demo/Caddyfile /etc/caddy/Caddyfile

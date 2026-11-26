@@ -2,6 +2,7 @@
 .env
 .env.local
 .env.*.local
+secrets.env
 !.env.example
 !.env.local.example
 
@@ -45,6 +46,7 @@ data/neo4j/**
 data/pdfs/**
 data/qdrant/**
 data/temporal/**
+data/demo-snapshots/**
 !data/artifacts/.gitkeep
 !data/models/.gitkeep
 !data/neo4j/.gitkeep

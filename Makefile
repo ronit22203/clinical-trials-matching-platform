@@ -99,6 +99,7 @@ FETCHER_SCRIPT = $(if $(filter clinical_trials,$(SOURCE)),clinical_trials_pdf.py
 	reasoning-download-models reasoning-sglang-run reasoning-sglang-run-query \
 	simple-ui-serve \
 	blueprint-install blueprint-dev blueprint-build blueprint-preview blueprint-clean \
+	demo-smoke-llm demo-snapshot demo-up demo-down \
 	acquisition-install acquisition-test acquisition-fetch acquisition-source-validate \
 	acquisition-source-search acquisition-source-fetch \
 	ingestion-install ingestion-api ingestion-test ingestion-test-processors ingestion-test-embedder \
@@ -569,6 +570,18 @@ blueprint-preview: blueprint-build ## Build then preview production bundle on :4
 	@printf "$(BLUE)Previewing blueprint production build → $(CYAN)http://localhost:4173$(NC)\n"
 	@cd $(BLUEPRINT_DIR) && npm run preview
 
+demo-smoke-llm: ## Probe Token Factory using LLM_API_KEY (the key is not printed)
+	@python3 scripts/demo_smoke_llm.py
+
+demo-snapshot: ## Package Qdrant, Neo4j, and the BGE cache into data/demo-snapshots
+	@bash deploy/demo/snapshot.sh
+
+demo-up: ## Build and start the hosted demo stack
+	@docker compose --env-file .env -f docker-compose.demo.yml up -d --build
+
+demo-down: ## Stop the hosted demo stack
+	@docker compose --env-file .env -f docker-compose.demo.yml down
+
 blueprint-clean: ## Remove blueprint node_modules and dist
 	@printf "$(YELLOW)Removing $(BLUEPRINT_DIR)/node_modules and dist…$(NC)\n"
 	@rm -rf $(BLUEPRINT_DIR)/node_modules $(BLUEPRINT_DIR)/dist
@@ -580,8 +593,9 @@ reasoning-graphrag-up: ## Start GraphRAG backing services (Qdrant + Neo4j)
 reasoning-graphrag-down: ## Stop GraphRAG backing services
 	@cd $(REASONING_DIR) && docker compose -p clinical_agents -f infra/docker-compose.graphrag.yml down
 
-reasoning-download-models: ## Download local embedding/reranker models
-	@cd $(REASONING_DIR) && $(REASONING_PYTHON) -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-small-en-v1.5', cache_folder='data/models'); print('Model cached to data/models/')"
+reasoning-download-models: ## Download embedding and reranker weights into data/models
+	@mkdir -p data/models
+	@cd $(REASONING_DIR) && $(REASONING_PYTHON) -c "from sentence_transformers import CrossEncoder, SentenceTransformer; SentenceTransformer('BAAI/bge-small-en-v1.5', cache_folder='../data/models'); CrossEncoder('BAAI/bge-reranker-base', cache_folder='../data/models'); print('Cached BGE models in data/models')"
 
 reasoning-sglang-run: ## Run the reasoning CLI against SGLang (interactive)
 	@cd $(REASONING_DIR) && SGLANG_BASE_URL=http://localhost:30000/v1 $(REASONING_PYTHON) -m src interactive
