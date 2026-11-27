@@ -23,7 +23,6 @@ function getInitialTheme(): ThemeMode {
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => !!getToken());
-  const [clinicianMode, setClinicalMode] = useState(true);
   const [theme, setTheme]               = useState<ThemeMode>(getInitialTheme);
   const [paneWidth, setPaneWidth]       = useState(PANE_DEFAULT);
   const [collapsed, setCollapsed]       = useState(false);
@@ -106,9 +105,7 @@ export default function App() {
       }}
     >
       <Navigation
-        clinicianMode={clinicianMode}
         theme={theme}
-        onModeToggle={() => setClinicalMode((v) => !v)}
         onThemeToggle={() => setTheme((current) => current === "solarized" ? "slate" : "solarized")}
         onLogout={handleLogout}
       />
@@ -190,7 +187,7 @@ export default function App() {
         </div>
 
         <QueryPane
-          clinicianMode={clinicianMode}
+          clinicianMode={true}
           externalFill={externalFill}
           activeDocument={activeDocument}
           onQueryComplete={handleQueryComplete}
@@ -272,7 +269,7 @@ export default function App() {
           }}
         >
           <IngestionPane
-            clinicianMode={clinicianMode}
+            clinicianMode={true}
             onDocumentReady={setActiveDocument}
           />
         </div>

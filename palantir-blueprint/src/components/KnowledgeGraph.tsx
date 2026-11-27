@@ -237,7 +237,7 @@ export default function KnowledgeGraph({ onTrialClick, highlightedNct, nodes: pr
                     fontSize={8}
                     fill={edgeActive || isHoveredEdge ? "var(--status-info)" : "var(--graph-edge)"}
                     fontFamily="monospace"
-                    opacity={isHoveredEdge || (edgeActive ? 1 : 0) ? 1 : 0}
+                    opacity={liveEdges.length <= 14 || isHoveredEdge || edgeActive ? 1 : 0}
                     style={{
                       pointerEvents: "none",
                       transition: "opacity 0.15s",

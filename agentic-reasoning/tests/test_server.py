@@ -1,6 +1,7 @@
 """FastAPI contract tests for synthesis availability and fallback metadata."""
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from typing import Any
 from unittest.mock import MagicMock
@@ -408,3 +409,37 @@ def test_query_limit_returns_429(
     assert second.status_code == 429
     assert second.json()["detail"]["code"] == "rate_limited"
     assert second.headers["retry-after"] == "60"
+
+
+def test_resolve_source_pdf_finds_protocol_inside_nct_folder(tmp_path) -> None:
+    folder = tmp_path / "raw" / "clinical_trials" / "NCT01621490"
+    folder.mkdir(parents=True)
+    protocol = folder / "protocol.pdf"
+    protocol.write_bytes(b"%PDF")
+
+    found = server.resolve_source_pdf(tmp_path, "NCT01621490.pdf")
+
+    assert found == protocol
+
+
+def test_ocr_page_layout_strips_html_and_skips_figures(tmp_path) -> None:
+    path = tmp_path / "NCT01621490_ocr.json"
+    path.write_text(
+        json.dumps([
+            {
+                "page_number": 6,
+                "image_bbox": [0, 0, 100, 200],
+                "blocks": [
+                    {"bbox": [1, 2, 3, 4], "html": "<p>3 mg/kg every 2 weeks</p>", "skipped": False},
+                    {"bbox": [5, 6, 7, 8], "html": "<p>figure</p>", "skipped": True},
+                ],
+            }
+        ]),
+        encoding="utf-8",
+    )
+
+    layout = server.ocr_page_layout(path, 6)
+
+    assert layout is not None
+    assert layout["width"] == 100
+    assert layout["blocks"] == [{"bbox": [1.0, 2.0, 3.0, 4.0], "text": "3 mg/kg every 2 weeks"}]

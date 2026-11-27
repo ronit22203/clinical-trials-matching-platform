@@ -366,11 +366,61 @@ export async function fetchOcrVizObjectUrl(
   return URL.createObjectURL(await response.blob());
 }
 
+export interface SourcePageBlock {
+  bbox: [number, number, number, number];
+  text: string;
+}
+
+export interface SourcePageLayout {
+  page: number;
+  width: number;
+  height: number;
+  blocks: SourcePageBlock[];
+}
+
 /**
- * Returns the URL to serve a source PDF by filename.
- * Backend: GET /api/ingest/artifacts/pdf?source={filename}
- * Searches data/pdfs/raw/ and data/pdfs/raw/upload/ for the matching file.
+ * PDF for a retrieval source. Reasoning resolves ``NCT01621490.pdf`` to
+ * ``NCT01621490/protocol.pdf``. The browser must send the session token;
+ * pdf.js will not.
  */
 export function getPdfSourceUrl(source: string): string {
-  return `${INGEST_BASE}/api/ingest/artifacts/pdf?source=${encodeURIComponent(source)}`;
+  return `${API_BASE}/api/pdf/${encodeURIComponent(source)}`;
+}
+
+export async function fetchPdfObjectUrl(source: string, signal?: AbortSignal): Promise<string> {
+  const response = await fetch(getPdfSourceUrl(source), {
+    headers: authHeaders(),
+    credentials: "same-origin",
+    signal,
+  });
+  if (response.status === 401) {
+    clearToken();
+    window.dispatchEvent(new CustomEvent("auth:logout"));
+  }
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    throw new ApiError(response.status, parseErrorDetail(payload, response.status));
+  }
+  return URL.createObjectURL(await response.blob());
+}
+
+/** OCR boxes for one page of a source, so a scanned PDF can still be highlighted. */
+export async function fetchSourcePageLayout(
+  source: string,
+  page: number,
+  signal?: AbortSignal,
+): Promise<SourcePageLayout | null> {
+  const slug = source.replace(/\.[^.]+$/, "").split("/").pop() ?? "";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(slug)) return null;
+  const response = await fetch(
+    `${API_BASE}/api/sources/${encodeURIComponent(slug)}/ocr/${page}`,
+    { headers: authHeaders(), credentials: "same-origin", signal },
+  );
+  if (response.status === 404) return null;
+  if (response.status === 401) {
+    clearToken();
+    window.dispatchEvent(new CustomEvent("auth:logout"));
+  }
+  if (!response.ok) return null;
+  return response.json() as Promise<SourcePageLayout>;
 }

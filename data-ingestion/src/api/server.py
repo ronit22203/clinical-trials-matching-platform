@@ -549,13 +549,32 @@ async def serve_source_pdf(source: str, _user: str = Depends(verify_token)) -> F
         UPLOAD_DIR,
         _REPO_ROOT / "data" / "pdfs" / "raw",
     ]
+    stem = Path(raw_name).stem
     for search_dir in search_dirs:
-        if search_dir.exists():
-            for pdf_path in search_dir.rglob(raw_name):
-                if pdf_path.is_file() and pdf_path.suffix.lower() == ".pdf":
-                    return FileResponse(
-                        str(pdf_path),
-                        media_type="application/pdf",
-                        headers={"Access-Control-Allow-Origin": "*"},
-                    )
+        if not search_dir.exists():
+            continue
+        for folder in search_dir.rglob(stem):
+            if not folder.is_dir():
+                continue
+            protocol = folder / "protocol.pdf"
+            if protocol.is_file():
+                return FileResponse(
+                    str(protocol),
+                    media_type="application/pdf",
+                    headers={"Access-Control-Allow-Origin": "*"},
+                )
+            nested = sorted(path for path in folder.glob("*.pdf") if path.is_file())
+            if nested:
+                return FileResponse(
+                    str(nested[0]),
+                    media_type="application/pdf",
+                    headers={"Access-Control-Allow-Origin": "*"},
+                )
+        for pdf_path in search_dir.rglob(raw_name):
+            if pdf_path.is_file() and pdf_path.suffix.lower() == ".pdf":
+                return FileResponse(
+                    str(pdf_path),
+                    media_type="application/pdf",
+                    headers={"Access-Control-Allow-Origin": "*"},
+                )
     raise HTTPException(status_code=404, detail=f"PDF not found: {source}")

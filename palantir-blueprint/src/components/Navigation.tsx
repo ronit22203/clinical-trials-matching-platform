@@ -1,9 +1,7 @@
 import { Button, Icon, Navbar, NavbarGroup, NavbarHeading } from "@blueprintjs/core";
 
 interface NavigationProps {
-  clinicianMode: boolean;
   theme: "solarized" | "slate";
-  onModeToggle: () => void;
   onThemeToggle: () => void;
   onLogout: () => void;
 }
@@ -25,7 +23,7 @@ function ThemeIcon({ theme }: Pick<NavigationProps, "theme">) {
   );
 }
 
-export default function Navigation({ clinicianMode, theme, onModeToggle, onThemeToggle, onLogout }: NavigationProps) {
+export default function Navigation({ theme, onThemeToggle, onLogout }: NavigationProps) {
   return (
     <Navbar className="app-navbar">
       <NavbarGroup className="app-navbar-brand">
@@ -37,29 +35,6 @@ export default function Navigation({ clinicianMode, theme, onModeToggle, onTheme
         </NavbarHeading>
       </NavbarGroup>
       <NavbarGroup align="right" className="app-navbar-actions">
-        <div className="app-navbar-view-switch" role="group" aria-label="Interface mode">
-          <Button
-            className={`app-navbar-view-option${clinicianMode ? " app-navbar-view-option--active" : ""}`}
-            minimal
-            small
-            aria-pressed={clinicianMode}
-            text="Clinical"
-            onClick={() => {
-              if (!clinicianMode) onModeToggle();
-            }}
-          />
-          <Button
-            className={`app-navbar-view-option${clinicianMode ? "" : " app-navbar-view-option--active"}`}
-            minimal
-            small
-            aria-pressed={!clinicianMode}
-            text="Audit"
-            onClick={() => {
-              if (clinicianMode) onModeToggle();
-            }}
-          />
-        </div>
-        <span className="app-navbar-divider" aria-hidden="true" />
         <Button
           className="app-navbar-icon-button"
           minimal

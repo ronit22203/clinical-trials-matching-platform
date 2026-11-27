@@ -503,22 +503,123 @@ async def health() -> JSONResponse:
     )
 
 
+_SOURCE_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def source_slug(source: str) -> str | None:
+    """Return the document id inside a retrieval source name such as ``NCT01621490.pdf``."""
+    name = Path(source).name
+    if name.endswith("_cleaned.md"):
+        name = name[: -len("_cleaned.md")]
+    stem = Path(name).stem
+    if stem.endswith("_cleaned"):
+        stem = stem[: -len("_cleaned")]
+    if not _SOURCE_SLUG_RE.fullmatch(stem):
+        return None
+    return stem
+
+
+def resolve_source_pdf(pdf_root: Path, source: str) -> Path | None:
+    """Find a protocol PDF from a retrieval source name.
+
+    Indexed sources are ``{nct}.pdf``. The downloaded file is
+    ``{nct}/protocol.pdf``, so a filename search alone misses it.
+    """
+    slug = source_slug(source)
+    raw_root = pdf_root / "raw"
+    if slug is None or not raw_root.is_dir():
+        return None
+
+    raw_name = Path(source).name
+    direct = raw_root / source
+    if direct.is_file() and direct.suffix.lower() == ".pdf":
+        return direct
+
+    for folder in raw_root.rglob(slug):
+        if not folder.is_dir():
+            continue
+        protocol = folder / "protocol.pdf"
+        if protocol.is_file():
+            return protocol
+        pdfs = sorted(path for path in folder.glob("*.pdf") if path.is_file())
+        if pdfs:
+            return pdfs[0]
+
+    for path in raw_root.rglob("*.pdf"):
+        if path.name == raw_name or path.stem == slug:
+            return path
+    return None
+
+
+def ocr_page_layout(ocr_json: Path, page: int) -> dict | None:
+    """Return OCR block boxes for one page, with HTML reduced to plain text."""
+    if page < 1 or not ocr_json.is_file():
+        return None
+    try:
+        pages = json.loads(ocr_json.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(pages, list):
+        return None
+    selected = next(
+        (
+            item for item in pages
+            if isinstance(item, dict) and item.get("page_number") == page
+        ),
+        None,
+    )
+    if selected is None:
+        return None
+    image_bbox = selected.get("image_bbox") or [0, 0, 0, 0]
+    if len(image_bbox) != 4:
+        return None
+    blocks: list[dict] = []
+    for block in selected.get("blocks") or []:
+        if not isinstance(block, dict) or block.get("skipped"):
+            continue
+        bbox = block.get("bbox")
+        if not isinstance(bbox, list) or len(bbox) != 4:
+            continue
+        text = _HTML_TAG_RE.sub(" ", str(block.get("html") or ""))
+        text = re.sub(r"\s+", " ", text).strip()
+        if not text:
+            continue
+        blocks.append({"bbox": [float(value) for value in bbox], "text": text})
+    return {
+        "page": page,
+        "width": float(image_bbox[2]),
+        "height": float(image_bbox[3]),
+        "blocks": blocks,
+    }
+
+
 @app.get("/api/pdf/{doi_path:path}")
 async def serve_pdf(doi_path: str, _user: str = Depends(verify_token)) -> FileResponse:
     """Stream a PDF from data/pdfs/raw/."""
-    base = _REPO_ROOT / "data" / "pdfs"
-    # try exact path first, then scan by filename
-    candidate = base / "raw" / doi_path
-    if not candidate.exists():
-        name = Path(doi_path).name
-        for p in base.rglob("*.pdf"):
-            if p.name == name or doi_path in str(p):
-                candidate = p
-                break
-
-    if not candidate.exists():
+    candidate = resolve_source_pdf(_REPO_ROOT / "data" / "pdfs", doi_path)
+    if candidate is None:
         raise HTTPException(status_code=404, detail=f"PDF not found: {doi_path}")
     return FileResponse(candidate, media_type="application/pdf")
+
+
+@app.get("/api/sources/{slug}/ocr/{page}")
+async def source_ocr_page(
+    slug: str,
+    page: int,
+    _user: str = Depends(verify_token),
+) -> JSONResponse:
+    """OCR boxes for one protocol page, used to highlight a scanned PDF."""
+    safe_slug = source_slug(slug)
+    if safe_slug is None or page < 1:
+        raise HTTPException(status_code=404, detail="OCR page not found")
+    layout = ocr_page_layout(
+        _REPO_ROOT / "data" / "artifacts" / "extract" / f"{safe_slug}_ocr.json",
+        page,
+    )
+    if layout is None:
+        raise HTTPException(status_code=404, detail="OCR page not found")
+    return JSONResponse(layout)
 
 
 @app.get("/api/debug/heatmap")

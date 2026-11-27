@@ -64,6 +64,26 @@ const INITIAL_STEPS: PipelineStep[] = [
   { name: "Embedding & Indexing",  clinicianName: "Building knowledge graph",   progress: 0, status: "idle" },
 ];
 
+// Shown only while no live upload is in progress. The sixth stage is the
+// Neo4j triplet pass; the live job still maps that work onto step 5.
+const SNAPSHOT_STEPS: PipelineStep[] = [
+  ...INITIAL_STEPS.map((step) => ({ ...step, progress: 1, status: "done" as StepStatus })),
+  {
+    name: "Chunks → Graph",
+    clinicianName: "Graph triplet extraction (Neo4j)",
+    progress: 1,
+    status: "done",
+  },
+];
+
+// Protocol pages 3 and 4 are blank scans, so the pager skips them.
+const SNAPSHOT_OCR_PAGES = [1, 2, 5, 6, 7, 8, 11, 12];
+
+function snapshotOcrSrc(index: number): string {
+  const protocolPage = SNAPSHOT_OCR_PAGES[index - 1] ?? SNAPSHOT_OCR_PAGES[0];
+  return `/demo/ocr/NCT01621490_page_${String(protocolPage).padStart(3, "0")}_debug.png`;
+}
+
 // Word-level OCR bounding boxes
 // Heatmap grid — 6 columns × 9 rows of simulated confidence values
 const ENTITY_COLORS: Record<ChunkEntity["type"], { bg: string; text: string }> = {
@@ -80,17 +100,23 @@ function OcrDebugViz({
   page,
   pageCount,
   onPageChange,
+  staticSrc = null,
+  height = 175,
+  caption,
 }: {
   slug: string | null;
   page: number;
   pageCount: number;
   onPageChange: (p: number) => void;
+  staticSrc?: string | null;
+  height?: number;
+  caption?: string;
 }) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!slug) {
+    if (staticSrc || !slug) {
       setObjectUrl(null);
       setLoadError(null);
       return;
@@ -118,31 +144,33 @@ function OcrDebugViz({
       ctrl.abort();
       if (created) URL.revokeObjectURL(created);
     };
-  }, [slug, page]);
+  }, [slug, page, staticSrc]);
 
-  if (!slug) {
+  const frameStyle = { height, overflow: "hidden" as const, background: "var(--surface-2)", borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center" };
+  const pageLabel = caption
+    ? `Surya OCR bounding-box overlay — ${caption} (${page} of ${pageCount})`
+    : `Surya OCR bounding-box overlay — page ${page} / ${pageCount}`;
+
+  if (!slug && !staticSrc) {
     return (
-      <Card elevation={Elevation.ONE} style={{ height: 175, display: "flex", alignItems: "center", justifyContent: "center", background: "var(--surface-2)", borderRadius: 6 }}>
+      <Card elevation={Elevation.ONE} style={frameStyle}>
         <span style={{ fontFamily: "var(--text-mono)", fontSize: 10, color: "var(--text-dim)" }}>OCR debug visualization available after ingestion completes</span>
       </Card>
     );
   }
   return (
     <>
-      <Card
-        elevation={Elevation.ONE}
-        style={{ height: 175, overflow: "hidden", background: "var(--surface-2)", borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center" }}
-      >
+      <Card elevation={Elevation.ONE} style={frameStyle}>
         {loadError ? (
-          <Callout intent={Intent.DANGER} icon="error" title="OCR visualization unavailable">
+          <Callout intent={Intent.WARNING} icon="media" title="OCR visualization unavailable">
             {loadError}
           </Callout>
-        ) : objectUrl ? (
+        ) : (staticSrc || objectUrl) ? (
           <img
-            src={objectUrl}
+            src={staticSrc ?? objectUrl ?? undefined}
             alt="OCR debug visualization — bounding boxes overlaid on page"
-            style={{ maxHeight: 175, maxWidth: "100%", objectFit: "contain" }}
-            onError={() => setLoadError("The visualization image could not be loaded.")}
+            style={{ maxHeight: height, maxWidth: "100%", objectFit: "contain" }}
+            onError={() => setLoadError("This page overlay is not in the snapshot bundle. The citation text is still available from search.")}
           />
         ) : (
           <span style={{ fontFamily: "var(--text-mono)", fontSize: 10, color: "var(--text-dim)" }}>Loading overlay…</span>
@@ -154,8 +182,8 @@ function OcrDebugViz({
           onClick={() => onPageChange(page - 1)}
           style={{ minWidth: 24 }}
         />
-        <span style={{ fontFamily: "var(--text-mono)", fontSize: 10, color: "var(--text-dim)", flex: 1 }}>
-          Surya OCR bounding-box overlay — page {page} / {pageCount}
+        <span style={{ fontFamily: "var(--text-mono)", fontSize: 10, color: "var(--text-dim)", flex: 1, lineHeight: 1.4 }}>
+          {pageLabel}
         </span>
         <Button
           minimal small icon="chevron-right" disabled={page >= pageCount}
@@ -397,6 +425,7 @@ export default function IngestionPane({
   const [ocrVizUrl, setOcrVizUrl]         = useState<string | null>(null);
   const [ocrPageCount, setOcrPageCount]   = useState<number>(1);
   const [ocrPage, setOcrPage]             = useState<number>(1);
+  const [snapshotOcrPage, setSnapshotOcrPage] = useState(1);
   const [liveChunks, setLiveChunks]       = useState<Chunk[]>([]);
   const [cleanedMarkdown, setCleanedMarkdown] = useState<string>("");
   const [rawOcrText, setRawOcrText]       = useState<string>("");
@@ -643,6 +672,8 @@ export default function IngestionPane({
   }
 
   const isIdle = !running && !done && logLines.length === 0;
+  const showSnapshot = isIdle && !selectedFile;
+  const displaySteps = showSnapshot ? SNAPSHOT_STEPS : steps;
 
   return (
     <div
@@ -666,6 +697,11 @@ export default function IngestionPane({
         <H4 style={{ margin: 0, flex: 1, fontFamily: "var(--text-mono)", fontSize: 12, letterSpacing: "0.04em" }}>
           {clinicianMode ? "Upload Documents" : "Ingestion Pipeline"}
         </H4>
+        {showSnapshot && (
+          <Tag minimal intent={Intent.PRIMARY} icon="lock" style={{ fontFamily: "var(--text-mono)", fontSize: 9 }}>
+            Snapshot mode
+          </Tag>
+        )}
         {/* Hidden file input */}
         <input
           ref={fileRef}
@@ -692,19 +728,21 @@ export default function IngestionPane({
         {done && jobId && !clinicianMode && (
           <Tag minimal style={{ fontFamily: "var(--text-mono)", fontSize: 9 }}>job: {jobId.slice(0, 8)}</Tag>
         )}
-        <Button
-          className={!running && selectedFile ? "primary-action" : undefined}
-          icon={running ? "stop" : (clinicianMode ? "upload" : "play")}
-          intent={running ? Intent.DANGER : (selectedFile ? Intent.PRIMARY : Intent.NONE)}
-          small
-          disabled={!running && !selectedFile}
-          text={running ? "Cancel" : done ? (clinicianMode ? "Upload again" : "Re-run") : (clinicianMode ? "Upload & Process" : "Start Ingestion")}
-          onClick={running ? resetPipeline : startIngestion}
-        />
+        {!showSnapshot && (
+          <Button
+            className={!running && selectedFile ? "primary-action" : undefined}
+            icon={running ? "stop" : (clinicianMode ? "upload" : "play")}
+            intent={running ? Intent.DANGER : (selectedFile ? Intent.PRIMARY : Intent.NONE)}
+            small
+            disabled={!running && !selectedFile}
+            text={running ? "Cancel" : done ? (clinicianMode ? "Upload again" : "Re-run") : (clinicianMode ? "Upload & Process" : "Start Ingestion")}
+            onClick={running ? resetPipeline : startIngestion}
+          />
+        )}
       </div>
 
       <div
-        className={`ingestion-content${isIdle ? " ingestion-content--idle" : ""}`}
+        className={`ingestion-content${isIdle && !showSnapshot ? " ingestion-content--idle" : ""}`}
         style={{
           flex: 1,
           overflow: "auto",
@@ -715,36 +753,85 @@ export default function IngestionPane({
         }}
       >
 
-        {/* Idle state — drag-and-drop zone */}
-        {isIdle && (
+        {showSnapshot && (
+          <Card elevation={Elevation.ONE} style={{ padding: "12px 14px" }}>
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 8, marginBottom: 8 }}>
+              <Icon icon="document" size={14} style={{ marginTop: 2 }} />
+              <div style={{ minWidth: 0 }}>
+                <H5 style={{ margin: 0, fontFamily: "var(--text-mono)", fontSize: 12 }}>
+                  NCT01621490.pdf
+                </H5>
+                <div style={{ fontFamily: "var(--text-mono)", fontSize: 10, color: "var(--status-nominal)", marginTop: 2 }}>
+                  Pre-indexed in snapshot
+                </div>
+              </div>
+            </div>
+            <div style={{ fontSize: 13, marginBottom: 10, lineHeight: 1.4 }}>
+              BMS CA209038 — Nivolumab ± Ipilimumab in Advanced Melanoma
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 10, fontFamily: "var(--text-mono)", fontSize: 11, lineHeight: 1.4 }}>
+              <span>240 chunks</span>
+              <span>Full graph in Neo4j</span>
+              <span>Part 1: 3 mg/kg q2w / 56-day cycles</span>
+            </div>
+            <Callout intent={Intent.NONE} icon="info-sign" style={{ fontSize: 12 }}>
+              Live PDF upload is disabled on the hosted demo. <span style={{ fontFamily: "var(--text-mono)" }}>/api/ingest/*</span> returns 404.
+            </Callout>
+            <div style={{ marginTop: 10 }}>
+              <Button
+                small
+                minimal
+                icon="folder-open"
+                text="Choose PDF"
+                onClick={() => fileRef.current?.click()}
+                title="Local only. The hosted demo does not run ingestion."
+              />
+            </div>
+          </Card>
+        )}
+
+        {showSnapshot && (
+          <div>
+            <H5 style={{ margin: "0 0 6px", fontFamily: "var(--text-mono)", fontSize: 11, letterSpacing: "0.06em", textTransform: "uppercase" }}>
+              OCR Debug Visualization
+            </H5>
+            <div style={{ fontSize: 12, lineHeight: 1.45, marginBottom: 8, color: "var(--text-dim)" }}>
+              Bounding boxes from the saved Surya pass on NCT01621490. Blank scans are skipped. These pages ship with the UI because the hosted demo does not serve /api/ingest.
+            </div>
+            <OcrDebugViz
+              slug="NCT01621490"
+              staticSrc={snapshotOcrSrc(snapshotOcrPage)}
+              page={snapshotOcrPage}
+              pageCount={SNAPSHOT_OCR_PAGES.length}
+              onPageChange={setSnapshotOcrPage}
+              height={240}
+              caption={`protocol page ${SNAPSHOT_OCR_PAGES[snapshotOcrPage - 1]}`}
+            />
+          </div>
+        )}
+
+        {/* Idle state — local file preview after a PDF is chosen */}
+        {isIdle && selectedFile && (
           <div
             className={`drop-zone drop-zone--large${isDragOver ? " drop-zone--active" : ""}`}
             role="region"
             aria-label="PDF upload drop zone"
           >
-            {selectedFile ? (
-              <PdfPreview file={selectedFile} onStart={startIngestion} clinicianMode={clinicianMode} />
-            ) : (
-              <NonIdealState
-                icon={clinicianMode ? "document" : "cloud-upload"}
-                title={isDragOver ? "Drop to select PDF" : "Upload a PDF"}
-                description="Drag and drop a PDF anywhere in this panel, or choose a file to browse."
-                action={
-                  <Button icon="folder-open" onClick={() => fileRef.current?.click()}>
-                    Choose PDF
-                  </Button>
-                }
-              />
-            )}
+            <PdfPreview file={selectedFile} onStart={startIngestion} clinicianMode={clinicianMode} />
           </div>
         )}
 
         {/* Pipeline steps */}
-        {(running || done) && (
+        {(running || done || showSnapshot) && (
           clinicianMode ? (
             /* Clinician view: plain-text checkmarks, no progress bars */
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {steps.map((step) => {
+              {showSnapshot && (
+                <span style={{ fontFamily: "var(--text-mono)", fontSize: 10, color: "var(--text-dim)" }}>
+                  Completed (Snapshot)
+                </span>
+              )}
+              {displaySteps.map((step) => {
                 const isDone   = step.status === "done";
                 const isActive = step.status === "active";
                 return (
@@ -766,10 +853,10 @@ export default function IngestionPane({
             /* Engineer view: full progress bars */
             <Card elevation={Elevation.ONE} style={{ padding: "12px 14px" }}>
               <H5 style={{ marginBottom: 12, fontFamily: "var(--text-mono)", fontSize: 11, letterSpacing: "0.06em", textTransform: "uppercase" }}>
-                Pipeline Steps
+                Pipeline Steps{showSnapshot ? " · Completed (Snapshot)" : ""}
               </H5>
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {steps.map((step) => (
+                {displaySteps.map((step) => (
                   <div key={step.name}>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
                       {stepIcon(step)}

@@ -18,7 +18,8 @@ import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import type { ProvenanceSource, TrialResult } from "../lib/adapters";
-import { getPdfSourceUrl } from "../lib/api";
+import { ApiError, fetchPdfObjectUrl, fetchSourcePageLayout } from "../lib/api";
+import type { SourcePageLayout } from "../lib/api";
 import { useQueryPoll } from "../lib/useQueryPoll";
 import type { ActiveDocumentContext } from "../lib/api";
 import KnowledgeGraph from "./KnowledgeGraph";
@@ -33,6 +34,12 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 
 type DetailPane = "provenance" | "graph";
 
+const DEMO_QUERIES = [
+  "What nivolumab dose and schedule does part 1 of the advanced melanoma study use?",
+  "On which days of each 56-day cycle is nivolumab infused in part 1?",
+  "What nivolumab and ipilimumab doses does the combination arm use?",
+];
+
 const FILTER_OPTIONS = {
   phase: ["Phase 2", "Phase 3", "N/A"],
   status: ["Recruiting", "Active, not recruiting", "Completed"],
@@ -40,6 +47,13 @@ const FILTER_OPTIONS = {
 };
 
 // ─── Helpers ──────────────────────────────────────────────────
+
+function pdfUnavailableMessage(message: string): string {
+  if (/404|not found|missing pdf/i.test(message)) {
+    return "The hosted demo does not serve protocol PDFs. The citation text above is the retrieved evidence.";
+  }
+  return message;
+}
 
 function scoreIntent(score: number): Intent {
   if (score >= 0.9) return Intent.SUCCESS;
@@ -119,11 +133,25 @@ function DetailPaneHeader({
   );
 }
 
-/** Inline PDF page viewer with matched text-layer highlighting. */
-function PdfViewer({ url, page, highlightText }: { url: string; page: number; highlightText: string }) {
+function blocksForHighlight(layout: SourcePageLayout | null, highlightText: string) {
+  if (!layout || layout.width <= 0 || layout.height <= 0) return [];
+  const tokens = new Set(meaningfulTokens(normalizePdfText(highlightText)));
+  if (tokens.size === 0) return [];
+  return layout.blocks.filter((block) => {
+    const blockTokens = meaningfulTokens(block.text);
+    if (blockTokens.length < 4) return false;
+    const matched = blockTokens.filter((token) => tokens.has(token)).length;
+    return matched / blockTokens.length >= 0.6;
+  });
+}
+
+/** Inline PDF page viewer with matched text-layer and OCR-box highlighting. */
+function PdfViewer({ source, page, highlightText }: { source: string; page: number; highlightText: string }) {
   const [numPages, setNumPages] = useState<number | null>(null);
   const [currentPage, setPage] = useState(page);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [fileUrl, setFileUrl] = useState<string | null>(null);
+  const [layout, setLayout] = useState<SourcePageLayout | null>(null);
   const [viewerWidth, setViewerWidth] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const normalizedHighlight = useMemo(
@@ -151,6 +179,42 @@ function PdfViewer({ url, page, highlightText }: { url: string; page: number; hi
   }
 
   useEffect(() => {
+    const ctrl = new AbortController();
+    let objectUrl: string | null = null;
+    setFileUrl(null);
+    setLoadError(null);
+    setLayout(null);
+    fetchPdfObjectUrl(source, ctrl.signal)
+      .then((url) => {
+        if (ctrl.signal.aborted) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        objectUrl = url;
+        setFileUrl(url);
+      })
+      .catch((err: unknown) => {
+        if (ctrl.signal.aborted) return;
+        if (err instanceof ApiError && err.status === 404) {
+          setLoadError("This protocol PDF is not on the server. The highlighted citation above is the retrieved evidence.");
+          return;
+        }
+        setLoadError(err instanceof Error ? pdfUnavailableMessage(err.message) : "PDF unavailable");
+      });
+    fetchSourcePageLayout(source, page, ctrl.signal)
+      .then((next) => {
+        if (!ctrl.signal.aborted) setLayout(next);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setLayout(null);
+      });
+    return () => {
+      ctrl.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [source, page]);
+
+  useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
@@ -165,26 +229,44 @@ function PdfViewer({ url, page, highlightText }: { url: string; page: number; hi
     return () => observer.disconnect();
   }, []);
 
+  const highlightBlocks = currentPage === page ? blocksForHighlight(layout, highlightText) : [];
+
   return (
     <div ref={containerRef} className="pdf-viewer-container">
       {loadError ? (
         <div className="pdf-viewer-error">PDF unavailable — {loadError}</div>
+      ) : !fileUrl ? (
+        <div className="pdf-viewer-error">Loading PDF…</div>
       ) : (
         <>
           <Document
-            file={url}
+            file={fileUrl}
             onLoadSuccess={({ numPages: n }) => setNumPages(n)}
-            onLoadError={(err) => setLoadError(err.message)}
+            onLoadError={(err) => setLoadError(pdfUnavailableMessage(err.message))}
             loading={<div className="pdf-viewer-error">Loading PDF…</div>}
           >
             {viewerWidth !== null && (
-              <Page
-                pageNumber={currentPage}
-                width={viewerWidth}
-                renderTextLayer
-                renderAnnotationLayer={false}
-                customTextRenderer={renderPdfText}
-              />
+              <div className="pdf-page-frame">
+                <Page
+                  pageNumber={currentPage}
+                  width={viewerWidth}
+                  renderTextLayer
+                  renderAnnotationLayer={false}
+                  customTextRenderer={renderPdfText}
+                />
+                {layout && highlightBlocks.map((block) => (
+                  <div
+                    key={block.bbox.join(",")}
+                    className="pdf-byte-highlight"
+                    style={{
+                      left: `${(block.bbox[0] / layout.width) * 100}%`,
+                      top: `${(block.bbox[1] / layout.height) * 100}%`,
+                      width: `${((block.bbox[2] - block.bbox[0]) / layout.width) * 100}%`,
+                      height: `${((block.bbox[3] - block.bbox[1]) / layout.height) * 100}%`,
+                    }}
+                  />
+                ))}
+              </div>
             )}
           </Document>
           {numPages && numPages > 1 && (
@@ -226,9 +308,11 @@ function SkeletonCard() {
 function ProvenanceChunk({ prov, clinicianMode }: { prov: ProvenanceSource; clinicianMode: boolean }) {
   const [showPdf, setShowPdf] = useState(false);
   const borderColor = prov.conf >= 0.9 ? "var(--status-info)" : prov.conf >= 0.8 ? "var(--status-warning)" : "var(--status-critical)";
-  const metaFields = clinicianMode
-    ? ([["SOURCE", prov.source], ["PAGE", prov.page]] as [string, string][])
-    : ([["SOURCE", prov.source], ["BYTES", prov.byteRange], ["PAGE", prov.page], ["CONF", prov.conf.toFixed(2)]] as [string, string][]);
+  const metaFields: [string, string][] = [
+    ["SOURCE", prov.source],
+    ["BYTES", prov.byteRange],
+    ["PAGE", prov.page],
+  ];
   const pageNum = parseInt(prov.page) || 1;
   return (
     <div
@@ -272,7 +356,7 @@ function ProvenanceChunk({ prov, clinicianMode }: { prov: ProvenanceSource; clin
       </div>
       {showPdf && (
         <PdfViewer
-          url={getPdfSourceUrl(prov.source)}
+          source={prov.source}
           page={pageNum}
           highlightText={prov.spans.map((span) => span.highlight.text).join("\n")}
         />
@@ -358,7 +442,7 @@ function ResultCard({
             ))}
           </div>
           <div className="section-label" style={{ marginBottom: 8 }}>
-            {clinicianMode ? "SOURCE" : "BYTE-LEVEL PROVENANCE"} — {result.provenances.length} source{result.provenances.length > 1 ? "s" : ""}
+            BYTE-LEVEL PROVENANCE — {result.provenances.length} source{result.provenances.length > 1 ? "s" : ""}
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {result.provenances.map((prov, i) => (
@@ -427,6 +511,11 @@ export default function QueryPane({
     retrySynthesis,
     resetQuery,
   } = useQueryPoll();
+
+  function fillDemoQuery(text: string) {
+    setQuery(text);
+    window.requestAnimationFrame(() => searchInputRef.current?.focus());
+  }
 
   function runQuery() {
     const q = query.trim();
@@ -558,10 +647,24 @@ export default function QueryPane({
           className="query-empty-state"
           icon="search"
           title="Enter a query"
-          description={
-            clinicianMode
-              ? 'Search across the clinical knowledge base. Try "heparin renal impairment".'
-              : 'Natural language search across the clinical knowledge base. Try "heparin renal impairment" — or type "error" / "empty" to preview those states.'
+          description="Click a question to put it in the box, then press Run."
+          action={
+            <div className="demo-query-list">
+              {DEMO_QUERIES.map((text) => (
+                <Button
+                  key={text}
+                  className="demo-query-button"
+                  fill
+                  minimal
+                  icon="citation"
+                  text={text}
+                  onClick={() => fillDemoQuery(text)}
+                />
+              ))}
+              {!clinicianMode && (
+                <div className="demo-query-hint">Type “error” or “empty” to preview those states.</div>
+              )}
+            </div>
           }
         />
       );
