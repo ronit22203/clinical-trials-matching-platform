@@ -2,7 +2,9 @@
 """Probe an OpenAI-compatible synthesis API without printing the API key.
 
 Reads LLM_API_KEY, SGLANG_BASE_URL, and LLM_MODEL from the environment, then
-from .env.local and .env. Existing environment variables win. A missing
+from secrets.env, .env.local, and .env. A variable already set in the
+environment wins. secrets.env overrides the other files, so a local
+LM Studio model id does not replace the Token Factory settings. A missing
 variable exits 2. A failed probe exits 1.
 """
 from __future__ import annotations
@@ -30,7 +32,7 @@ def _parse_env_value(value: str) -> str:
     return value.strip()
 
 
-def _load_env_file(path: Path) -> None:
+def _load_env_file(path: Path, *, override: bool = False) -> None:
     if not path.is_file():
         return
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -39,7 +41,7 @@ def _load_env_file(path: Path) -> None:
             continue
         key, _, value = stripped.partition("=")
         key = key.strip()
-        if key and key not in os.environ:
+        if key and (override or key not in os.environ):
             os.environ[key] = _parse_env_value(value)
 
 
@@ -74,9 +76,11 @@ def _request(url: str, api_key: str, payload: dict | None = None) -> tuple[int, 
 
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
+    preexisting = dict(os.environ)
     _load_env_file(root / ".env.local")
-    _load_env_file(root / "secrets.env")
     _load_env_file(root / ".env")
+    _load_env_file(root / "secrets.env", override=True)
+    os.environ.update(preexisting)
 
     required = ("LLM_API_KEY", "SGLANG_BASE_URL", "LLM_MODEL")
     missing = [name for name in required if not os.environ.get(name, "").strip()]
