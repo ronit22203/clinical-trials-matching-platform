@@ -2,7 +2,7 @@ FROM node:20-bookworm-slim AS build
 
 WORKDIR /src
 COPY palantir-blueprint/package.json palantir-blueprint/package-lock.json ./
-RUN npm ci
+RUN npm ci --legacy-peer-deps
 COPY palantir-blueprint/ ./
 RUN npm run build
 
