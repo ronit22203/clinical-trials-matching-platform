@@ -216,6 +216,103 @@ export function adaptGraphFromMatch(
   return { nodes, edges };
 }
 
+const PROVENANCE_EDGE_LIMIT = 6;
+
+const WEAK_QUERY_WORDS = new Set([
+  "what", "which", "does", "with", "from", "that", "this", "have", "used", "use",
+  "part", "dose", "study", "schedule", "about", "their", "each", "into", "when",
+]);
+
+const GENERIC_ENTITIES = new Set([
+  "SUBJECT", "SUBJECTS", "PATIENT", "PATIENTS", "STUDY", "STUDIES",
+  "TREATMENT", "THERAPY", "DOSE", "DOSING", "SCHEDULE", "PART",
+  "COHORT", "ARM", "RESPONSE", "PARTICIPANT", "PARTICIPANTS",
+]);
+
+function provenanceTokens(query: string): string[] {
+  return query
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 4 && !WEAK_QUERY_WORDS.has(token));
+}
+
+function entityIsGeneric(name: string): boolean {
+  return GENERIC_ENTITIES.has(name.trim().toUpperCase());
+}
+
+function tokenHits(name: string, tokens: string[]): number {
+  const upper = name.toUpperCase();
+  return tokens.reduce((score, token) => (
+    upper.includes(token.toUpperCase()) ? score + token.length : score
+  ), 0);
+}
+
+/**
+ * Keep one readable star: the entity the question names, then its most
+ * specific relationships. Repeated chunk-level triples and generic tails
+ * such as SUBJECTS are left out.
+ */
+export function focusProvenanceGraph(
+  graph: { nodes: GraphNode[]; edges: GraphEdge[] },
+  query: string,
+): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  const tokens = provenanceTokens(query);
+  const seen = new Set<string>();
+  const unique = graph.edges.filter((edge) => {
+    const key = `${edge.from}|${edge.label}|${edge.to}`.toUpperCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  if (unique.length === 0) return { nodes: [], edges: [] };
+
+  const ranked = unique
+    .map((edge) => {
+      const genericTail = entityIsGeneric(edge.to);
+      const score = tokenHits(edge.from, tokens) + tokenHits(edge.to, tokens) + (genericTail ? -8 : 2);
+      return { edge, score, genericTail };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const specific = ranked.filter((item) => !item.genericTail);
+  const pool = specific.length >= 3 ? specific : ranked;
+
+  const kept: GraphEdge[] = [];
+  const touched = new Set<string>();
+  const seed = pool[0];
+  if (seed) {
+    kept.push(seed.edge);
+    touched.add(seed.edge.from);
+    touched.add(seed.edge.to);
+  }
+  for (const item of pool) {
+    if (kept.length >= PROVENANCE_EDGE_LIMIT) break;
+    if (kept.includes(item.edge)) continue;
+    if (!touched.has(item.edge.from) && !touched.has(item.edge.to)) continue;
+    kept.push(item.edge);
+    touched.add(item.edge.from);
+    touched.add(item.edge.to);
+  }
+
+  const anchorId = [...touched].sort((a, b) => tokenHits(b, tokens) - tokenHits(a, tokens))[0];
+  const byId = new Map(graph.nodes.map((node) => [node.id, node]));
+  const nodes = [...touched].map((id, index) => {
+    const existing = byId.get(id);
+    const pos = circularLayout(touched.size, index);
+    return {
+      id,
+      label: existing?.label ?? id,
+      sublabel: id === anchorId ? "root" : existing?.sublabel,
+      type: existing?.type ?? "relation",
+      x: pos.x,
+      y: pos.y,
+      nctId: existing?.nctId,
+    };
+  });
+
+  return { nodes, edges: kept };
+}
+
 // ─── Subgraph adapter (GET /api/debug/subgraph/{entity}) ───────
 
 export function adaptSubgraphNode(

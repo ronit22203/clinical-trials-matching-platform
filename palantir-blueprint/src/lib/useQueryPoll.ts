@@ -18,6 +18,7 @@ import {
   adaptGraphFromMatch,
   adaptSubgraphNode,
   adaptSubgraphLink,
+  focusProvenanceGraph,
 } from "./adapters";
 import type { TrialResult, GraphNode, GraphEdge } from "./adapters";
 
@@ -300,7 +301,10 @@ export function useQueryPoll(): UseQueryPollResult {
       };
       synthesisRequestRef.current = synthesisRequest;
 
-      const inlineGraph = adaptGraphFromMatch(res.graphFacts, res.matches);
+      const inlineGraph = focusProvenanceGraph(
+        adaptGraphFromMatch(res.graphFacts, res.matches),
+        query,
+      );
       if (inlineGraph.nodes.length > 0) {
         setGraph(inlineGraph);
       }
@@ -315,7 +319,8 @@ export function useQueryPoll(): UseQueryPollResult {
               adaptSubgraphNode(node, index, sub.nodes.length)
             ));
             const edges = sub.links.map(adaptSubgraphLink);
-            setGraph({ nodes, edges });
+            const focused = focusProvenanceGraph({ nodes, edges }, query);
+            if (focused.nodes.length > 0) setGraph(focused);
           })
           .catch(() => { /* Neo4j enrichment is non-fatal. */ });
       }
