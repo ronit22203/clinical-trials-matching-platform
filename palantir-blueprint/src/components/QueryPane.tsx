@@ -19,6 +19,7 @@ import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import type { ProvenanceSource, TrialResult } from "../lib/adapters";
 import { CHAR_OFFSET_LABEL, blockMatchesCitation } from "../lib/provenance";
+import { parseSynthesis, type Inline } from "../lib/synthesisFormat";
 import { ApiError, fetchPdfObjectUrl, fetchSourcePageLayout } from "../lib/api";
 import type { SourcePageLayout } from "../lib/api";
 import { useQueryPoll } from "../lib/useQueryPoll";
@@ -77,33 +78,110 @@ function escapeHtml(text: string): string {
   );
 }
 
+function renderInlines(inlines: Inline[]) {
+  return inlines.map((inline, index) => {
+    if (inline.type === "bold") {
+      return <strong key={index} className="synthesis-highlight">{inline.text}</strong>;
+    }
+    if (inline.type === "underline") {
+      return <span key={index} className="synthesis-underline">{inline.text}</span>;
+    }
+    if (inline.type === "italic") {
+      return <em key={index}>{inline.text}</em>;
+    }
+    if (inline.type === "code") {
+      return <code key={index} className="synthesis-code">{inline.text}</code>;
+    }
+    return <span key={index}>{inline.text}</span>;
+  });
+}
+
+function SynthesisDocument({ source, streaming }: { source: string; streaming: boolean }) {
+  const blocks = parseSynthesis(source);
+  const cursor = streaming ? <span className="synthesis-cursor" aria-hidden="true">▌</span> : null;
+  if (blocks.length === 0) return cursor;
+  return (
+    <div className="synthesis-doc">
+      {blocks.map((block, index) => {
+        const isLast = index === blocks.length - 1;
+        if (block.type === "heading") {
+          return (
+            <p key={index} className={`synthesis-heading synthesis-heading--${block.level}`}>
+              {renderInlines(block.inlines)}
+              {isLast ? cursor : null}
+            </p>
+          );
+        }
+        if (block.type === "list") {
+          const Tag = block.ordered ? "ol" : "ul";
+          return (
+            <Tag key={index} className="synthesis-list">
+              {block.items.map((item, itemIndex) => (
+                <li key={itemIndex}>
+                  {renderInlines(item)}
+                  {isLast && itemIndex === block.items.length - 1 ? cursor : null}
+                </li>
+              ))}
+            </Tag>
+          );
+        }
+        return (
+          <p key={index} className="synthesis-paragraph">
+            {renderInlines(block.inlines)}
+            {isLast ? cursor : null}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 function DetailPaneHeader({
   pane,
   label,
   maximized,
-  onToggle,
+  collapsed,
+  onToggleMaximize,
+  onToggleCollapse,
 }: {
   pane: DetailPane;
   label: string;
   maximized: boolean;
-  onToggle: () => void;
+  collapsed: boolean;
+  onToggleMaximize: () => void;
+  onToggleCollapse: () => void;
 }) {
-  const action = maximized ? "Restore" : "Maximize";
+  const maximizeAction = maximized ? "Restore" : "Maximize";
+  const collapseAction = collapsed ? "Expand" : "Collapse";
   return (
     <div className="query-detail-header">
       <span id={`${pane}-detail-heading`} className="section-label">{label}</span>
-      <Button
-        id={`${pane}-pane-toggle`}
-        className="query-detail-expand"
-        minimal
-        small
-        icon={maximized ? "minimize" : "maximize"}
-        aria-controls={`${pane}-detail-pane`}
-        aria-expanded={maximized}
-        aria-label={`${action} ${label.toLocaleLowerCase()} pane`}
-        title={`${action} ${label.toLocaleLowerCase()} pane`}
-        onClick={onToggle}
-      />
+      <div className="query-detail-header-actions">
+        <Button
+          id={`${pane}-pane-collapse`}
+          className="query-detail-expand"
+          minimal
+          small
+          icon={collapsed ? "chevron-up" : "chevron-down"}
+          aria-controls={`${pane}-detail-pane`}
+          aria-expanded={!collapsed}
+          aria-label={`${collapseAction} ${label.toLocaleLowerCase()} pane`}
+          title={`${collapseAction} ${label.toLocaleLowerCase()} pane`}
+          onClick={onToggleCollapse}
+        />
+        <Button
+          id={`${pane}-pane-toggle`}
+          className="query-detail-expand"
+          minimal
+          small
+          icon={maximized ? "minimize" : "maximize"}
+          aria-controls={`${pane}-detail-pane`}
+          aria-expanded={maximized}
+          aria-label={`${maximizeAction} ${label.toLocaleLowerCase()} pane`}
+          title={`${maximizeAction} ${label.toLocaleLowerCase()} pane`}
+          onClick={onToggleMaximize}
+        />
+      </div>
     </div>
   );
 }
@@ -427,6 +505,10 @@ export default function QueryPane({
   const [highlightedNct, setHighlighted] = useState<string | null>(null);
   const [synthesisExpanded, setSynthesisExpanded] = useState(false);
   const [maximizedPane, setMaximizedPane] = useState<DetailPane | null>(null);
+  const [collapsedPanes, setCollapsedPanes] = useState<Record<DetailPane, boolean>>({
+    provenance: false,
+    graph: false,
+  });
 
   // Search input ref for keyboard shortcut
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -575,8 +657,14 @@ export default function QueryPane({
     setVDragging(true);
   }
 
+  function toggleCollapsedPane(pane: DetailPane) {
+    setCollapsedPanes((current) => ({ ...current, [pane]: !current[pane] }));
+    setMaximizedPane((current) => (current === pane ? null : current));
+  }
+
   function toggleMaximizedPane(pane: DetailPane) {
-    setMaximizedPane((current) => current === pane ? null : pane);
+    setCollapsedPanes((current) => ({ ...current, [pane]: false }));
+    setMaximizedPane((current) => (current === pane ? null : pane));
   }
 
   const results = filteredResults();
@@ -586,6 +674,16 @@ export default function QueryPane({
   const selectedForProvenance = results.find((r) => r.id === expandedResult) ?? results[0];
   const canRunQuery = query.trim().length >= 3;
   const hasExecutedQuery = queryState !== "idle";
+  const provenanceCollapsed = collapsedPanes.provenance && maximizedPane !== "provenance";
+  const graphCollapsed = collapsedPanes.graph && maximizedPane !== "graph";
+  const bothDetailPanesCollapsed = provenanceCollapsed && graphCollapsed;
+  const oneDetailPaneCollapsed = provenanceCollapsed !== graphCollapsed;
+  const detailRowClass = [
+    "query-detail-row",
+    maximizedPane ? "query-detail-row--maximized" : "",
+    bothDetailPanesCollapsed ? "query-detail-row--headers-only" : "",
+    !maximizedPane && oneDetailPaneCollapsed ? "query-detail-row--single" : "",
+  ].filter(Boolean).join(" ");
 
   // ── Panels ────────────────────────────────────────────────
 
@@ -904,10 +1002,7 @@ export default function QueryPane({
                 position: "relative",
               }}
             >
-              <p style={{ margin: 0, fontSize: 12, lineHeight: 1.65, color: "var(--text-secondary)", whiteSpace: "pre-wrap" }}>
-                {synthesis}
-                {synthesisLoading && <span aria-hidden="true"> ▌</span>}
-              </p>
+              <SynthesisDocument source={synthesis} streaming={synthesisLoading} />
               {!synthesisExpanded && (
                 <div
                   style={{
@@ -966,24 +1061,25 @@ export default function QueryPane({
         {/* Top: Results */}
         <div
           className={maximizedPane ? "query-pane-hidden" : undefined}
-          style={{ flex: hasExecutedQuery ? splitPct : 1, overflow: "auto", padding: "10px 14px 14px", minHeight: 0 }}
+          style={{ flex: hasExecutedQuery && !bothDetailPanesCollapsed ? splitPct : 1, overflow: "auto", padding: "10px 14px 14px", minHeight: 0 }}
         >
           {renderResultsPanel()}
         </div>
 
         {hasExecutedQuery && (
           <>
-            {/* Vertical drag handle */}
-            <div className={`v-split-handle${maximizedPane ? " query-pane-hidden" : ""}`} onMouseDown={onVDragStart}>
-              <div className="v-split-line" />
-              <div className="v-split-grip">···</div>
-            </div>
+            {!bothDetailPanesCollapsed && (
+              <div className={`v-split-handle${maximizedPane ? " query-pane-hidden" : ""}`} onMouseDown={onVDragStart}>
+                <div className="v-split-line" />
+                <div className="v-split-grip">···</div>
+              </div>
+            )}
 
             {/* Bottom: Provenance | Entity Graph */}
             <div
-              className={`query-detail-row${maximizedPane ? " query-detail-row--maximized" : ""}`}
+              className={detailRowClass}
               style={{
-                flex: maximizedPane ? 1 : 100 - splitPct,
+                flex: maximizedPane ? 1 : bothDetailPanesCollapsed ? "0 0 auto" : 100 - splitPct,
                 display: "flex",
                 overflow: "hidden",
                 minHeight: 0,
@@ -994,14 +1090,16 @@ export default function QueryPane({
               {/* Provenance half */}
               <section
                 id="provenance-detail-pane"
-                className={`query-detail-pane query-detail-pane--provenance${maximizedPane === "graph" ? " query-pane-hidden" : ""}`}
+                className={`query-detail-pane query-detail-pane--provenance${maximizedPane === "graph" ? " query-pane-hidden" : ""}${provenanceCollapsed ? " query-detail-pane--collapsed" : ""}`}
                 aria-labelledby="provenance-detail-heading"
               >
                 <DetailPaneHeader
                   pane="provenance"
                   label="PROVENANCE"
                   maximized={maximizedPane === "provenance"}
-                  onToggle={() => toggleMaximizedPane("provenance")}
+                  collapsed={provenanceCollapsed}
+                  onToggleMaximize={() => toggleMaximizedPane("provenance")}
+                  onToggleCollapse={() => toggleCollapsedPane("provenance")}
                 />
                 <div className="query-detail-body query-detail-body--provenance">
                   {renderProvenancePanel()}
@@ -1011,14 +1109,16 @@ export default function QueryPane({
               {/* Knowledge Graph half */}
               <section
                 id="graph-detail-pane"
-                className={`query-detail-pane query-detail-pane--graph${maximizedPane === "provenance" ? " query-pane-hidden" : ""}`}
+                className={`query-detail-pane query-detail-pane--graph${maximizedPane === "provenance" ? " query-pane-hidden" : ""}${graphCollapsed ? " query-detail-pane--collapsed" : ""}`}
                 aria-labelledby="graph-detail-heading"
               >
                 <DetailPaneHeader
                   pane="graph"
                   label="KNOWLEDGE GRAPH"
                   maximized={maximizedPane === "graph"}
-                  onToggle={() => toggleMaximizedPane("graph")}
+                  collapsed={graphCollapsed}
+                  onToggleMaximize={() => toggleMaximizedPane("graph")}
+                  onToggleCollapse={() => toggleCollapsedPane("graph")}
                 />
                 <div className="query-detail-body query-detail-body--graph">
                   {renderGraphPanel()}
