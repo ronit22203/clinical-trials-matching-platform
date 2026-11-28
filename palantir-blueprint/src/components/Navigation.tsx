@@ -31,7 +31,7 @@ export default function Navigation({ theme, onThemeToggle, onLogout }: Navigatio
           <Icon icon="search" size={13} />
         </span>
         <NavbarHeading className="app-navbar-heading">
-          Clinical Search
+          Clinical Search v1.0.0
         </NavbarHeading>
       </NavbarGroup>
       <NavbarGroup align="right" className="app-navbar-actions">
