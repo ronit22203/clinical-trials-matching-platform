@@ -55,6 +55,11 @@ MULTI_TARGET_CONFIG = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _clear_demo_corpus_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DEMO_CORPUS_SOURCE", raising=False)
+
+
 # ---------------------------------------------------------------------------
 # _extract_keywords
 # ---------------------------------------------------------------------------
@@ -299,6 +304,46 @@ class TestGraphRAGToolExecute:
         call = session.run.call_args
         assert call.kwargs["scope"] == "patient_context"
         assert call.kwargs["source"] == "patient_chunks"
+
+    def test_demo_corpus_source_scopes_literature_search(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("DEMO_CORPUS_SOURCE", "NCT01621490.pdf")
+        tool = self._make_tool(MULTI_TARGET_CONFIG)
+        with (
+            patch.object(tool, "_vector_search", return_value=[]) as vector_search,
+            patch.object(tool, "_graph_context", return_value=[]) as graph_context,
+        ):
+            tool.execute({"query": "combination dose", "target": "literature"})
+
+        assert vector_search.call_args.args[3] == "NCT01621490.pdf"
+        assert graph_context.call_args.args[3] == "NCT01621490_chunks"
+
+    def test_literature_stays_unscoped_without_demo_corpus_source(self):
+        tool = self._make_tool(MULTI_TARGET_CONFIG)
+        with (
+            patch.object(tool, "_vector_search", return_value=[]) as vector_search,
+            patch.object(tool, "_graph_context", return_value=[]) as graph_context,
+        ):
+            tool.execute({"query": "combination dose", "target": "literature"})
+
+        assert vector_search.call_args.args[3] is None
+        assert graph_context.call_args.args[3] is None
+
+    def test_demo_corpus_source_does_not_accept_a_caller_source(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        monkeypatch.setenv("DEMO_CORPUS_SOURCE", "NCT01621490.pdf")
+        tool = self._make_tool(MULTI_TARGET_CONFIG)
+
+        result = tool.execute(
+            {
+                "query": "combination dose",
+                "target": "literature",
+                "source": "NCT03575793.pdf",
+            }
+        )
+
+        assert result == "Error: source context is only valid for patient_context retrieval."
 
 
 # ---------------------------------------------------------------------------

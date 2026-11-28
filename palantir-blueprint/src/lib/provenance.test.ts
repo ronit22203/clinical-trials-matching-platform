@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { focusProvenanceGraph } from "./adapters";
+import {
+  CHAR_OFFSET_LABEL,
+  blockMatchesCitation,
+  displayCharRange,
+} from "./provenance";
+
+const PART_1 = [
+  "Context: Study Design",
+  "",
+  "Part 1 subjects receive nivolumab 3 mg/kg every 2 weeks during each 56-day cycle.",
+].join("\n");
+
+describe("citation highlighting", () => {
+  it("lights a block only when its text is inside the retrieved passage", () => {
+    const part1Block = "Part 1 subjects receive nivolumab 3 mg/kg every 2 weeks during each 56-day cycle.";
+    const combinationArm = "Part 3 Arm A receives nivolumab 1 mg/kg combined with ipilimumab 3 mg/kg IV Q3W.";
+
+    expect(blockMatchesCitation(part1Block, PART_1)).toBe(true);
+    expect(blockMatchesCitation(combinationArm, PART_1)).toBe(false);
+    expect(blockMatchesCitation("mg/kg", PART_1)).toBe(false);
+  });
+});
+
+describe("character offsets", () => {
+  it("shows the body length when the stored span is 2 characters longer", () => {
+    const body = "subjects receive nivolumab 3 mg/kg";
+    const content = `Context: Study Design\n\n${body}`;
+
+    expect(CHAR_OFFSET_LABEL).toBe("CHARS");
+    expect(displayCharRange(3988, 3988 + body.length + 2, content)).toBe(`3988–${3988 + body.length}`);
+    expect(displayCharRange(3988, 3988 + body.length, content)).toBe(`3988–${3988 + body.length}`);
+  });
+});
+
+describe("provenance graph", () => {
+  it("drops self-loops and route or schedule tails", () => {
+    const focused = focusProvenanceGraph(
+      {
+        nodes: [],
+        edges: [
+          { from: "NIVOLUMAB", to: "IV", label: "TREATS" },
+          { from: "NIVOLUMAB", to: "Q3W", label: "TREATS" },
+          { from: "NIVOLUMAB", to: "NIVOLUMAB", label: "TREATS" },
+          { from: "NIVOLUMAB", to: "ADVANCED MELANOMA", label: "TREATS" },
+        ],
+      },
+      "What nivolumab dose does part 1 of the advanced melanoma study use?",
+    );
+
+    expect(focused.edges.map((edge) => edge.to)).toEqual(["ADVANCED MELANOMA"]);
+  });
+});

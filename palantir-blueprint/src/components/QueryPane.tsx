@@ -13,11 +13,12 @@ import {
   Pre,
   Tag,
 } from "@blueprintjs/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import type { ProvenanceSource, TrialResult } from "../lib/adapters";
+import { CHAR_OFFSET_LABEL, blockMatchesCitation } from "../lib/provenance";
 import { ApiError, fetchPdfObjectUrl, fetchSourcePageLayout } from "../lib/api";
 import type { SourcePageLayout } from "../lib/api";
 import { useQueryPoll } from "../lib/useQueryPoll";
@@ -55,22 +56,10 @@ function pdfUnavailableMessage(message: string): string {
   return message;
 }
 
-function scoreIntent(score: number): Intent {
-  if (score >= 0.9) return Intent.SUCCESS;
-  if (score >= 0.8) return Intent.WARNING;
-  return Intent.DANGER;
-}
-
 function enrollmentIntent(status: string): Intent {
   if (status === "Recruiting") return Intent.SUCCESS;
   if (status === "Completed") return Intent.NONE;
   return Intent.WARNING;
-}
-
-function confHighlightStyle(conf: number): React.CSSProperties {
-  if (conf >= 0.9) return { background: "var(--status-nominal-bg)", borderBottom: "1px solid var(--status-nominal)", paddingBottom: 1 };
-  if (conf >= 0.8) return { background: "var(--status-warning-bg)", borderBottom: "1px solid var(--status-warning)", paddingBottom: 1 };
-  return { background: "var(--status-critical-bg)", borderBottom: "1px solid var(--status-critical)", paddingBottom: 1 };
 }
 
 // ─── Sub-components ───────────────────────────────────────────
@@ -86,20 +75,6 @@ function escapeHtml(text: string): string {
       "'": "&#039;",
     })[character] ?? character,
   );
-}
-
-function normalizePdfText(text: string): string {
-  return text
-    .normalize("NFKC")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLocaleLowerCase();
-}
-
-function meaningfulTokens(text: string): string[] {
-  return normalizePdfText(text)
-    .split(/[^a-z0-9]+/)
-    .filter((token) => token.length >= 4);
 }
 
 function DetailPaneHeader({
@@ -135,14 +110,7 @@ function DetailPaneHeader({
 
 function blocksForHighlight(layout: SourcePageLayout | null, highlightText: string) {
   if (!layout || layout.width <= 0 || layout.height <= 0) return [];
-  const tokens = new Set(meaningfulTokens(normalizePdfText(highlightText)));
-  if (tokens.size === 0) return [];
-  return layout.blocks.filter((block) => {
-    const blockTokens = meaningfulTokens(block.text);
-    if (blockTokens.length < 4) return false;
-    const matched = blockTokens.filter((token) => tokens.has(token)).length;
-    return matched / blockTokens.length >= 0.6;
-  });
+  return layout.blocks.filter((block) => blockMatchesCitation(block.text, highlightText));
 }
 
 /** Inline PDF page viewer with matched text-layer and OCR-box highlighting. */
@@ -154,27 +122,10 @@ function PdfViewer({ source, page, highlightText }: { source: string; page: numb
   const [layout, setLayout] = useState<SourcePageLayout | null>(null);
   const [viewerWidth, setViewerWidth] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const normalizedHighlight = useMemo(
-    () => normalizePdfText(highlightText.replace(/^Context:[^\n]*\n+/i, "")),
-    [highlightText],
-  );
-  const highlightTokens = useMemo(
-    () => new Set(meaningfulTokens(normalizedHighlight)),
-    [normalizedHighlight],
-  );
 
   function renderPdfText({ str }: { str: string }): string {
     const escaped = escapeHtml(str);
-    if (currentPage !== page) return escaped;
-
-    const normalizedItem = normalizePdfText(str);
-    const itemTokens = meaningfulTokens(normalizedItem);
-    const matchedTokens = itemTokens.filter((token) => highlightTokens.has(token)).length;
-    const tokenMatch = itemTokens.length >= 2 && matchedTokens / itemTokens.length >= 0.7;
-    const exactMatch = normalizedItem.length >= 8 && normalizedHighlight.includes(normalizedItem);
-    if (!exactMatch && !tokenMatch) {
-      return escaped;
-    }
+    if (currentPage !== page || !blockMatchesCitation(str, highlightText)) return escaped;
     return `<mark class="pdf-chunk-highlight">${escaped}</mark>`;
   }
 
@@ -305,14 +256,15 @@ function SkeletonCard() {
   );
 }
 
-function ProvenanceChunk({ prov, clinicianMode }: { prov: ProvenanceSource; clinicianMode: boolean }) {
+function ProvenanceChunk({ prov }: { prov: ProvenanceSource }) {
   const [showPdf, setShowPdf] = useState(false);
-  const borderColor = prov.conf >= 0.9 ? "var(--status-info)" : prov.conf >= 0.8 ? "var(--status-warning)" : "var(--status-critical)";
   const metaFields: [string, string][] = [
     ["SOURCE", prov.source],
-    ["BYTES", prov.byteRange],
+    [CHAR_OFFSET_LABEL, prov.charRange],
     ["PAGE", prov.page],
   ];
+  if (prov.documentSha256) metaFields.push(["SHA-256", prov.documentSha256]);
+  if (prov.extractor) metaFields.push(["EXTRACTOR", prov.extractor]);
   const pageNum = parseInt(prov.page) || 1;
   return (
     <div
@@ -320,7 +272,7 @@ function ProvenanceChunk({ prov, clinicianMode }: { prov: ProvenanceSource; clin
         padding: "10px 12px",
         background: "var(--surface-2)",
         border: "1px solid var(--border)",
-        borderLeft: `2px solid ${borderColor}`,
+        borderLeft: "2px solid var(--border)",
         borderRadius: 2,
       }}
     >
@@ -328,7 +280,7 @@ function ProvenanceChunk({ prov, clinicianMode }: { prov: ProvenanceSource; clin
         {metaFields.map(([label, val]) => (
           <div key={label}>
             <div className="section-label" style={{ marginBottom: 1 }}>{label}</div>
-            <div className="data-value" style={{ fontSize: 11 }}>{val}</div>
+            <div className="data-value" style={{ fontSize: 11, wordBreak: "break-all" }}>{val}</div>
           </div>
         ))}
       </div>
@@ -336,17 +288,14 @@ function ProvenanceChunk({ prov, clinicianMode }: { prov: ProvenanceSource; clin
         {prov.preText}
         {prov.spans.map((s, i) => (
           <span key={i}>
-            <span style={confHighlightStyle(s.highlight.conf)}>{s.highlight.text}</span>
+            <span>{s.highlight.text}</span>
             {s.after}
           </span>
         ))}
       </Pre>
       <div style={{ display: "flex", gap: 6, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
-        {!clinicianMode && <Tag minimal intent={scoreIntent(prov.conf)}>conf {prov.conf.toFixed(2)}</Tag>}
         <Tag minimal>{(prov.source.split(".").pop() ?? "file").toUpperCase()}</Tag>
-        <Tag minimal intent={prov.conf >= 0.9 ? Intent.PRIMARY : prov.conf >= 0.8 ? Intent.WARNING : Intent.DANGER}>
-          {prov.conf >= 0.9 ? "high confidence" : prov.conf >= 0.8 ? "medium confidence" : "low confidence"}
-        </Tag>
+        <Tag minimal>match {prov.conf.toFixed(2)}</Tag>
         <Button
           minimal small icon="document-open"
           text={showPdf ? "Close PDF" : "View in PDF"}
@@ -408,12 +357,12 @@ function ResultCard({
         <div style={{ display: "flex", gap: 5, alignItems: "center", flexShrink: 0 }}>
           {!clinicianMode && <Tag minimal>{result.strategy}</Tag>}
           <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
-            <Tag minimal intent={scoreIntent(result.matchScore)}>{result.matchScore.toFixed(2)}</Tag>
+            <Tag minimal>match {result.matchScore.toFixed(2)}</Tag>
             <div style={{ width: 36, height: 2, borderRadius: 1, background: "var(--border)", overflow: "hidden" }}>
               <div style={{
                 height: "100%",
-                width: `${result.matchScore * 100}%`,
-                background: result.matchScore >= 0.9 ? "var(--status-nominal)" : result.matchScore >= 0.8 ? "var(--status-warning)" : "var(--status-critical)",
+                width: `${Math.max(0, Math.min(result.matchScore, 1)) * 100}%`,
+                background: "var(--text-dim)",
                 borderRadius: 1,
                 transition: "width 0.3s var(--ease-out)",
               }} />
@@ -446,7 +395,7 @@ function ResultCard({
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {result.provenances.map((prov, i) => (
-              <ProvenanceChunk key={i} prov={prov} clinicianMode={clinicianMode} />
+              <ProvenanceChunk key={i} prov={prov} />
             ))}
           </div>
         </div>
@@ -804,7 +753,7 @@ export default function QueryPane({
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {selectedForProvenance.provenances.map((p, i) => (
-              <ProvenanceChunk key={i} prov={p} clinicianMode={clinicianMode} />
+              <ProvenanceChunk key={i} prov={p} />
             ))}
           </div>
         </div>

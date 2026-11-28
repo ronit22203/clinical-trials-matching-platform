@@ -6,6 +6,7 @@ import type {
   BackendSubgraphLink,
   BackendChunk,
 } from "./api";
+import { displayCharRange, tailIsFragment } from "./provenance";
 
 // ─── UI types ──────────────────────────────────────────────────
 
@@ -18,9 +19,11 @@ export interface ProvenanceSpan {
 
 export interface ProvenanceSource {
   source: string;
-  byteRange: string;
+  charRange: string;
   page: string;
   conf: number;
+  documentSha256?: string;
+  extractor?: string;
   preText: string;
   spans: Array<{ highlight: ProvenanceSpan; after: string }>;
 }
@@ -97,12 +100,13 @@ function circularLayout(count: number, index: number): { x: number; y: number } 
 // ─── Result adapter (BackendMatch from /api/match) ─────────────
 
 function adaptMatchProvenance(match: BackendMatch): ProvenanceSource {
-  const hasOffsets = typeof match.charStart === "number" && typeof match.charEnd === "number";
   return {
     source: match.source,
-    byteRange: hasOffsets ? `${match.charStart}–${match.charEnd}` : "N/A",
+    charRange: displayCharRange(match.charStart, match.charEnd, match.content),
     page: String(match.pageNumber ?? 1),
     conf: match.score,
+    documentSha256: match.documentSha256,
+    extractor: match.extractor,
     preText: "",
     spans: [
       {
@@ -261,6 +265,8 @@ export function focusProvenanceGraph(
   const unique = graph.edges.filter((edge) => {
     const key = `${edge.from}|${edge.label}|${edge.to}`.toUpperCase();
     if (seen.has(key)) return false;
+    if (edge.from.trim().toUpperCase() === edge.to.trim().toUpperCase()) return false;
+    if (tailIsFragment(edge.to)) return false;
     seen.add(key);
     return true;
   });

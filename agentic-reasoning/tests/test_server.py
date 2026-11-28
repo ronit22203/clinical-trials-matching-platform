@@ -1,6 +1,7 @@
 """FastAPI contract tests for synthesis availability and fallback metadata."""
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterator
 from typing import Any
@@ -420,6 +421,25 @@ def test_resolve_source_pdf_finds_protocol_inside_nct_folder(tmp_path) -> None:
     found = server.resolve_source_pdf(tmp_path, "NCT01621490.pdf")
 
     assert found == protocol
+
+
+def test_document_identity_hashes_the_protocol_and_caches(tmp_path) -> None:
+    folder = tmp_path / "raw" / "clinical_trials" / "NCT01621490"
+    folder.mkdir(parents=True)
+    protocol = folder / "protocol.pdf"
+    protocol.write_bytes(b"%PDF-1.4 demo")
+    server._document_identity_cache.clear()
+
+    first = server.document_identity(tmp_path, "NCT01621490.pdf")
+    protocol.write_bytes(b"%PDF-1.4 changed")
+    second = server.document_identity(tmp_path, "NCT01621490.pdf")
+
+    assert first == {
+        "documentSha256": hashlib.sha256(b"%PDF-1.4 demo").hexdigest(),
+        "extractor": "surya-v2",
+    }
+    assert second == first
+    assert server.document_identity(tmp_path, "missing.pdf") is None
 
 
 def test_ocr_page_layout_strips_html_and_skips_figures(tmp_path) -> None:

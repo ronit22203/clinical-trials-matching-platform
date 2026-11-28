@@ -94,6 +94,8 @@ export interface BackendMatch {
   pageNumber?: number | null;
   charStart?: number | null;
   charEnd?: number | null;
+  documentSha256?: string;
+  extractor?: string;
   evidence: BackendMatchEvidence[];
 }
 

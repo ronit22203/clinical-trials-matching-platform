@@ -3,7 +3,6 @@
 import { useCallback, useRef, useState } from "react";
 import {
   ApiError,
-  fetchSubgraph,
   fetchSynthesisStream,
   matchQuery,
 } from "./api";
@@ -16,8 +15,6 @@ import type {
 import {
   adaptResult,
   adaptGraphFromMatch,
-  adaptSubgraphNode,
-  adaptSubgraphLink,
   focusProvenanceGraph,
 } from "./adapters";
 import type { TrialResult, GraphNode, GraphEdge } from "./adapters";
@@ -310,20 +307,6 @@ export function useQueryPoll(): UseQueryPollResult {
       }
 
       void runSynthesis(synthesisRequest);
-
-      if (res.graphAnchor) {
-        void fetchSubgraph(res.graphAnchor, context, abort.signal)
-          .then((sub) => {
-            if (abort.signal.aborted || requestIdRef.current !== requestId || sub.nodes.length === 0) return;
-            const nodes = sub.nodes.map((node, index) => (
-              adaptSubgraphNode(node, index, sub.nodes.length)
-            ));
-            const edges = sub.links.map(adaptSubgraphLink);
-            const focused = focusProvenanceGraph({ nodes, edges }, query);
-            if (focused.nodes.length > 0) setGraph(focused);
-          })
-          .catch(() => { /* Neo4j enrichment is non-fatal. */ });
-      }
     } catch (error) {
       if (abort.signal.aborted) return;
       setQueryState("error");

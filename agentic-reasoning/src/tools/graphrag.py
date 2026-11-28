@@ -7,6 +7,7 @@ so the tool registry can load this module without requiring all deps to be insta
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 import re
 from typing import Any
@@ -34,6 +35,12 @@ _DOCUMENT_REFERENCE_WORDS = {
 }
 _SOURCE_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 _MAX_RESULT_LIMIT = 50
+
+
+def _demo_corpus_source() -> str | None:
+    """Pinned literature source for the hosted demo, when configured."""
+    value = os.environ.get("DEMO_CORPUS_SOURCE", "").strip()
+    return value or None
 
 
 class GraphRAGUnavailableError(RuntimeError):
@@ -349,6 +356,10 @@ class GraphRAGTool(BaseTool):
             return "Error: patient_context retrieval requires an exact source filename."
         if target_name != "patient_context" and (source is not None or source_slug is not None):
             return "Error: source context is only valid for patient_context retrieval."
+        if target_name != "patient_context" and source is None and source_slug is None:
+            pinned = _demo_corpus_source()
+            if pinned is not None:
+                source = pinned
 
         source_reference = _extract_source_reference(query, source)
         semantic_query = query

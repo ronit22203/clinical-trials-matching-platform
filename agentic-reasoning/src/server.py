@@ -15,6 +15,7 @@ POST /api/synthesis/stream — Phase 2: token-streamed synthesis from cached evi
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -235,6 +236,23 @@ def _graphrag_to_matches(evidence: dict) -> list[dict]:
     return matches
 
 
+def _attach_document_identity(matches: list[dict]) -> None:
+    """Stamp each match with the PDF hash and extractor its offsets refer to."""
+    pdf_root = _REPO_ROOT / "data" / "pdfs"
+    seen: dict[str, dict[str, str] | None] = {}
+    for match in matches:
+        source_name = match.get("source") or ""
+        if not isinstance(source_name, str) or not source_name:
+            continue
+        if source_name not in seen:
+            seen[source_name] = document_identity(pdf_root, source_name)
+        identity = seen[source_name]
+        if identity is None:
+            continue
+        match["documentSha256"] = identity["documentSha256"]
+        match["extractor"] = identity["extractor"]
+
+
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 
@@ -362,6 +380,7 @@ async def match(
 
     latency_ms = round((time.perf_counter() - t0) * 1000, 1)
     matches = _graphrag_to_matches(evidence) if evidence.get("found") else []
+    _attach_document_identity(matches)
     evidence_id = _cache_put(query, evidence) if evidence.get("found") else None
 
     return JSONResponse(
@@ -518,6 +537,31 @@ def source_slug(source: str) -> str | None:
     if not _SOURCE_SLUG_RE.fullmatch(stem):
         return None
     return stem
+
+
+_EXTRACTOR_NAME = "surya-v2"
+_document_identity_cache: dict[str, dict[str, str]] = {}
+
+
+def document_identity(pdf_root: Path, source: str) -> dict[str, str] | None:
+    """SHA-256 of the protocol PDF these character offsets belong to.
+
+    The hash is computed once per file and kept for the process lifetime.
+    The extractor name is the OCR pipeline that produced the frozen extract.
+    """
+    pdf = resolve_source_pdf(pdf_root, source)
+    if pdf is None:
+        return None
+    key = str(pdf.resolve())
+    cached = _document_identity_cache.get(key)
+    if cached is not None:
+        return cached
+    identity = {
+        "documentSha256": hashlib.sha256(pdf.read_bytes()).hexdigest(),
+        "extractor": _EXTRACTOR_NAME,
+    }
+    _document_identity_cache[key] = identity
+    return identity
 
 
 def resolve_source_pdf(pdf_root: Path, source: str) -> Path | None:
