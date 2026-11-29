@@ -125,6 +125,37 @@ function SynthesisDocument({ source, streaming }: { source: string; streaming: b
             </Tag>
           );
         }
+        if (block.type === "table") {
+          const lastRow = block.rows.length - 1;
+          return (
+            <div key={index} className="synthesis-table-wrap">
+              <table className="synthesis-table">
+                <thead>
+                  <tr>
+                    {block.header.map((cell, cellIndex) => (
+                      <th key={cellIndex} scope="col">
+                        {renderInlines(cell)}
+                        {isLast && block.rows.length === 0 && cellIndex === block.header.length - 1 ? cursor : null}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {block.rows.map((row, rowIndex) => (
+                    <tr key={rowIndex}>
+                      {row.map((cell, cellIndex) => (
+                        <td key={cellIndex}>
+                          {renderInlines(cell)}
+                          {isLast && rowIndex === lastRow && cellIndex === row.length - 1 ? cursor : null}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        }
         return (
           <p key={index} className="synthesis-paragraph">
             {renderInlines(block.inlines)}

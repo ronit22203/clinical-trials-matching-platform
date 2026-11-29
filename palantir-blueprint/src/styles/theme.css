@@ -754,8 +754,34 @@ pre,
 
 .synthesis-paragraph,
 .synthesis-list,
-.synthesis-heading {
+.synthesis-heading,
+.synthesis-table-wrap {
   margin: 0 0 0.4em;
+}
+
+.synthesis-table-wrap {
+  overflow-x: auto;
+}
+
+.synthesis-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.synthesis-table th,
+.synthesis-table td {
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.synthesis-table th {
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--surface-2);
 }
 
 .synthesis-heading {

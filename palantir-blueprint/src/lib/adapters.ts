@@ -162,16 +162,9 @@ function ensureNode(
 ): void {
   if (nodeMap.has(id)) return;
   const type: NodeType = TIER_TYPE_MAP[tier] ?? "relation";
-  const sublabelMap: Partial<Record<NodeType, string>> = {
-    condition: "entity",
-    medication: "rx",
-    lab: "lab",
-    trial: "trial",
-  };
   nodeMap.set(id, {
     id,
     label: id,
-    sublabel: sublabelMap[type],
     type,
     x: 0,
     y: 0,
@@ -222,6 +215,26 @@ export function adaptGraphFromMatch(
 
 const PROVENANCE_EDGE_LIMIT = 6;
 
+const GRAPH_RELATIONS = new Set([
+  "TREATS",
+  "CAUSES",
+  "PREVENTS",
+  "INHIBITS",
+  "INTERACTS_WITH",
+  "PREDICTS",
+  "MEASURED_BY",
+  "ASSOCIATED_WITH",
+  "REDUCES",
+  "INCREASES",
+  "DIVERGES_FROM",
+  "DEFINED_BY",
+]);
+
+function canonicalRelation(label: string): string | null {
+  const normalized = label.trim().toUpperCase().replace(/[\s-]+/g, "_").replace(/_+/g, "_");
+  return GRAPH_RELATIONS.has(normalized) ? normalized : null;
+}
+
 const WEAK_QUERY_WORDS = new Set([
   "what", "which", "does", "with", "from", "that", "this", "have", "used", "use",
   "part", "dose", "study", "schedule", "about", "their", "each", "into", "when",
@@ -262,13 +275,16 @@ export function focusProvenanceGraph(
 ): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const tokens = provenanceTokens(query);
   const seen = new Set<string>();
-  const unique = graph.edges.filter((edge) => {
-    const key = `${edge.from}|${edge.label}|${edge.to}`.toUpperCase();
-    if (seen.has(key)) return false;
-    if (edge.from.trim().toUpperCase() === edge.to.trim().toUpperCase()) return false;
-    if (tailIsFragment(edge.to)) return false;
+  const unique = graph.edges.flatMap((edge) => {
+    const relation = canonicalRelation(edge.label);
+    if (relation === null) return [];
+    const normalized = relation === edge.label ? edge : { ...edge, label: relation };
+    const key = `${normalized.from}|${normalized.label}|${normalized.to}`.toUpperCase();
+    if (seen.has(key)) return [];
+    if (normalized.from.trim().toUpperCase() === normalized.to.trim().toUpperCase()) return [];
+    if (tailIsFragment(normalized.to)) return [];
     seen.add(key);
-    return true;
+    return [normalized];
   });
   if (unique.length === 0) return { nodes: [], edges: [] };
 
@@ -302,13 +318,15 @@ export function focusProvenanceGraph(
 
   const anchorId = [...touched].sort((a, b) => tokenHits(b, tokens) - tokenHits(a, tokens))[0];
   const byId = new Map(graph.nodes.map((node) => [node.id, node]));
-  const nodes = [...touched].map((id, index) => {
+  const neighbors = [...touched].filter((id) => id !== anchorId);
+  const nodes = [...touched].map((id) => {
     const existing = byId.get(id);
-    const pos = circularLayout(touched.size, index);
+    const pos = id === anchorId
+      ? { x: 230, y: 200 }
+      : circularLayout(neighbors.length, neighbors.indexOf(id));
     return {
       id,
       label: existing?.label ?? id,
-      sublabel: id === anchorId ? "root" : existing?.sublabel,
       type: existing?.type ?? "relation",
       x: pos.x,
       y: pos.y,
@@ -334,7 +352,6 @@ export function adaptSubgraphNode(
     // node.id is the entity name (e.g. "HEPARIN"); node.label is the Neo4j
     // label type (always "Entity" in this schema) — display the name, not the type.
     label: node.id,
-    sublabel: node.tier === 1 ? "root" : undefined,
     type,
     x,
     y,

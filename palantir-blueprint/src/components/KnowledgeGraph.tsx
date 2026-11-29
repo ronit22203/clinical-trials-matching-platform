@@ -28,6 +28,58 @@ const NODE_COLORS: Record<NodeType, { fill: string; stroke: string; text: string
   relation:   { fill: "var(--graph-relation-fill)", stroke: "var(--graph-relation-stroke)", text: "var(--graph-relation-text)" },
 };
 
+function labelLines(label: string): string[] {
+  if (label.length <= 18) return [label];
+  const breakAt = label.lastIndexOf(" ", 18);
+  const cut = breakAt > 6 ? breakAt : 18;
+  const second = label.slice(cut).trim();
+  return [
+    label.slice(0, cut),
+    second.length > 18 ? `${second.slice(0, 17)}…` : second,
+  ];
+}
+
+function GraphNodeLabel({
+  node,
+  active,
+  color,
+}: {
+  node: { x: number; y: number; label: string };
+  active: boolean;
+  color: string;
+}) {
+  const dx = node.x - 230;
+  const dy = node.y - 200;
+  const dist = Math.hypot(dx, dy);
+  const lines = labelLines(node.label);
+  let x = node.x;
+  let y = node.y - 18;
+  let anchor: "start" | "middle" | "end" = "middle";
+  if (dist >= 24) {
+    const ux = dx / dist;
+    const uy = dy / dist;
+    x = node.x + ux * 14;
+    y = node.y + uy * 16;
+    anchor = ux > 0.4 ? "start" : ux < -0.4 ? "end" : "middle";
+    if (uy < -0.35) y -= (lines.length - 1) * 11;
+  }
+  return (
+    <text
+      x={x}
+      y={y}
+      textAnchor={anchor}
+      fontSize={9}
+      fill={active ? color : "var(--text-primary)"}
+      fontFamily="monospace"
+      style={{ pointerEvents: "none" }}
+    >
+      {lines.map((line, index) => (
+        <tspan key={index} x={x} dy={index === 0 ? 0 : 11}>{line}</tspan>
+      ))}
+    </text>
+  );
+}
+
 interface KnowledgeGraphProps {
   onTrialClick?: (nctId: string) => void;
   highlightedNct?: string | null;
@@ -273,30 +325,10 @@ export default function KnowledgeGraph({ onTrialClick, highlightedNct, nodes: pr
                   fill={c.fill}
                   stroke={isSel || isHov || isHighTrial ? c.stroke : "var(--graph-node-border)"}
                   strokeWidth={isSel || isHighTrial ? 2 : 1}
-                />
-                {node.sublabel && (
-                  <text
-                    x={node.x} y={node.y + 2}
-                    textAnchor="middle"
-                    fontSize={7}
-                    fill={c.text}
-                    fontFamily="monospace"
-                    opacity={0.7}
-                    style={{ pointerEvents: "none" }}
-                  >
-                    {node.sublabel}
-                  </text>
-                )}
-                <text
-                  x={node.x} y={node.y + 22}
-                  textAnchor="middle"
-                  fontSize={9}
-                  fill={isSel || isHov ? c.text : "var(--text-dim)"}
-                  fontFamily="monospace"
-                  style={{ pointerEvents: "none" }}
                 >
-                  {node.label.length > 14 ? node.label.slice(0, 13) + "…" : node.label}
-                </text>
+                  <title>{node.label}</title>
+                </circle>
+                <GraphNodeLabel node={node} active={isSel || isHov} color={c.text} />
               </g>
             );
           })}

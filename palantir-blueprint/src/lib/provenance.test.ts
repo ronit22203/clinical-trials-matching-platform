@@ -50,5 +50,24 @@ describe("provenance graph", () => {
     );
 
     expect(focused.edges.map((edge) => edge.to)).toEqual(["ADVANCED MELANOMA"]);
+    expect(focused.nodes.every((node) => node.sublabel === undefined)).toBe(true);
+    expect(focused.nodes.filter((node) => node.x === 230 && node.y === 200)).toHaveLength(1);
+  });
+
+  it("drops a relation that is not one of the allowed verbs", () => {
+    const focused = focusProvenanceGraph(
+      {
+        nodes: [],
+        edges: [
+          { from: "AMLODIPINE", to: "HIGH BLOOD PRESSURE", label: "TREATS" },
+          { from: "AMLODIPINE", to: "STROKE", label: "PREVENTSS" },
+          { from: "AMLODIPINE", to: "KIDNEY DAMAGE", label: "causes" },
+        ],
+      },
+      "What does amlodipine do for high blood pressure?",
+    );
+
+    expect(focused.edges.map((edge) => edge.label).sort()).toEqual(["CAUSES", "TREATS"]);
+    expect(focused.nodes.map((node) => node.label)).not.toContain("root");
   });
 });

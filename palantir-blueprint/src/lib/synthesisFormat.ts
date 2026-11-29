@@ -10,11 +10,29 @@ export type Inline =
 export type SynthesisBlock =
   | { type: "heading"; level: 1 | 2 | 3; inlines: Inline[] }
   | { type: "paragraph"; inlines: Inline[] }
-  | { type: "list"; ordered: boolean; items: Inline[][] };
+  | { type: "list"; ordered: boolean; items: Inline[][] }
+  | { type: "table"; header: Inline[][]; rows: Inline[][][] };
 
 const HEADING = /^(#{1,3})\s+(.*)$/;
 const BULLET = /^[-*]\s+(.*)$/;
 const ORDERED = /^\d+\.\s+(.*)$/;
+const TABLE_RULE = /^:?-+:?$/;
+
+function splitTableRow(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|")) return null;
+  let body = trimmed;
+  if (body.startsWith("|")) body = body.slice(1);
+  if (body.endsWith("|")) body = body.slice(0, -1);
+  const cells = body.split("|").map((cell) => cell.trim());
+  if (cells.length < 2) return null;
+  return cells;
+}
+
+function isSeparatorRow(line: string): boolean {
+  const cells = splitTableRow(line);
+  return cells !== null && cells.every((cell) => TABLE_RULE.test(cell));
+}
 
 function isBoundary(source: string, index: number): boolean {
   if (index < 0 || index >= source.length) return true;
@@ -116,6 +134,23 @@ export function parseSynthesis(source: string): SynthesisBlock[] {
         index += 1;
       }
       blocks.push({ type: "list", ordered: true, items });
+      continue;
+    }
+
+    const headerCells = splitTableRow(line);
+    if (headerCells && index + 1 < lines.length && isSeparatorRow(lines[index + 1])) {
+      const header = headerCells.map((cell) => parseInlines(cell));
+      index += 2;
+      const rows: Inline[][][] = [];
+      while (index < lines.length) {
+        const next = lines[index];
+        if (next.trim().length === 0 || isSeparatorRow(next)) break;
+        const row = splitTableRow(next);
+        if (!row) break;
+        rows.push(row.map((cell) => parseInlines(cell)));
+        index += 1;
+      }
+      blocks.push({ type: "table", header, rows });
       continue;
     }
 
