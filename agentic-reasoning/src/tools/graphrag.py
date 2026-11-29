@@ -48,9 +48,10 @@ class GraphRAGUnavailableError(RuntimeError):
 
 
 def _extract_keywords(query: str, max_keywords: int = 5) -> list[str]:
-    """Extract meaningful keywords from a natural-language query."""
+    """Extract meaningful keywords, preferring the longest distinctive terms."""
     words = re.findall(r"\b[a-zA-Z][a-zA-Z0-9\-]+\b", query)
-    return [w for w in words if w.lower() not in _STOP_WORDS and len(w) > 2][:max_keywords]
+    kept = [word for word in words if word.lower() not in _STOP_WORDS and len(word) > 2]
+    return sorted(kept, key=len, reverse=True)[:max_keywords]
 
 
 def _looks_like_document_reference(value: str) -> bool:
@@ -280,7 +281,18 @@ class GraphRAGTool(BaseTool):
               AND any(kw IN $keywords
                       WHERE toLower(h.name) CONTAINS toLower(kw)
                          OR toLower(t.name) CONTAINS toLower(kw))
+            WITH h, r, t,
+                 reduce(best = 0, kw IN $keywords |
+                   CASE
+                     WHEN size(kw) > best AND (
+                       toLower(h.name) CONTAINS toLower(kw)
+                       OR toLower(t.name) CONTAINS toLower(kw)
+                     ) THEN size(kw)
+                     ELSE best
+                   END
+                 ) AS rank
             RETURN h.name AS head, type(r) AS relation, t.name AS tail
+            ORDER BY rank DESC
             LIMIT $limit
         """
         from ..monitoring.metrics import observe_neo4j_query, timed_seconds

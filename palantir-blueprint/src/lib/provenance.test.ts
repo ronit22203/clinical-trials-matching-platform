@@ -67,7 +67,7 @@ describe("provenance graph", () => {
       "What does amlodipine do for high blood pressure?",
     );
 
-    expect(focused.edges.map((edge) => edge.label).sort()).toEqual(["CAUSES", "TREATS"]);
+    expect(focused.edges.map((edge) => edge.label)).toEqual(["TREATS"]);
     expect(focused.nodes.map((node) => node.label)).not.toContain("root");
   });
 
@@ -85,6 +85,27 @@ describe("provenance graph", () => {
 
     expect(focused.edges).toEqual([
       { from: "AMLODIPINE", to: "HYPERTENSION", label: "TREATS" },
+    ]);
+  });
+
+  it("keeps the dosing fact instead of the blood-pressure neighborhood", () => {
+    const focused = focusProvenanceGraph(
+      {
+        nodes: [],
+        edges: [
+          { from: "HIGH BLOOD PRESSURE", to: "STROKE", label: "PREVENTS" },
+          { from: "HIGH BLOOD PRESSURE", to: "STROKE", label: "CAUSES" },
+          { from: "HIGH BLOOD PRESSURE", to: "HEART ATTACK", label: "PREVENTS" },
+          { from: "HIGH BLOOD PRESSURE", to: "KIDNEY DAMAGE", label: "CAUSES" },
+          { from: "HIGH BLOOD PRESSURE", to: "OTHER HEALTH PROBLEMS", label: "CAUSES" },
+          { from: "AMLODIPINE", to: "TELMISARTAN", label: "TREATS" },
+        ],
+      },
+      "If blood pressure stays high on the Maharashtra protocol, what are the later drug steps after amlodipine 5 mg?",
+    );
+
+    expect(focused.edges).toEqual([
+      { from: "AMLODIPINE", to: "TELMISARTAN", label: "TREATS" },
     ]);
   });
 });

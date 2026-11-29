@@ -259,8 +259,8 @@ function entityIsGeneric(name: string): boolean {
 
 function tokenHits(name: string, tokens: string[]): number {
   const upper = name.toUpperCase();
-  return tokens.reduce((score, token) => (
-    upper.includes(token.toUpperCase()) ? score + token.length : score
+  return tokens.reduce((best, token) => (
+    upper.includes(token.toUpperCase()) ? Math.max(best, token.length) : best
   ), 0);
 }
 
@@ -289,32 +289,42 @@ export function focusProvenanceGraph(
   });
   if (unique.length === 0) return { nodes: [], edges: [] };
 
-  const ranked = unique
-    .map((edge) => {
-      const genericTail = entityIsGeneric(edge.to);
-      const score = tokenHits(edge.from, tokens) + tokenHits(edge.to, tokens) + (genericTail ? -8 : 2);
-      return { edge, score, genericTail };
-    })
-    .sort((a, b) => b.score - a.score);
-
-  const specific = ranked.filter((item) => !item.genericTail);
-  const pool = specific.length >= 3 ? specific : ranked;
+  const byPair = new Map<string, { edge: GraphEdge; score: number }>();
+  for (const edge of unique) {
+    const pair = [edge.from, edge.to].map((name) => name.toUpperCase()).sort().join("|");
+    const score = Math.max(tokenHits(edge.from, tokens), tokenHits(edge.to, tokens));
+    const current = byPair.get(pair);
+    if (!current || score > current.score) byPair.set(pair, { edge, score });
+  }
+  const ranked = [...byPair.values()].sort((a, b) => b.score - a.score);
+  if (ranked.length === 0 || ranked[0].score === 0) return { nodes: [], edges: [] };
 
   const kept: GraphEdge[] = [];
   const touched = new Set<string>();
-  const seed = pool[0];
-  if (seed) {
-    kept.push(seed.edge);
-    touched.add(seed.edge.from);
-    touched.add(seed.edge.to);
-  }
-  for (const item of pool) {
+  const seed = ranked[0];
+  kept.push(seed.edge);
+  touched.add(seed.edge.from);
+  touched.add(seed.edge.to);
+  for (const item of ranked) {
     if (kept.length >= PROVENANCE_EDGE_LIMIT) break;
     if (kept.includes(item.edge)) continue;
-    if (!touched.has(item.edge.from) && !touched.has(item.edge.to)) continue;
-    kept.push(item.edge);
-    touched.add(item.edge.from);
-    touched.add(item.edge.to);
+    const fromHit = tokenHits(item.edge.from, tokens) > 0;
+    const toHit = tokenHits(item.edge.to, tokens) > 0;
+    const fromKnown = touched.has(item.edge.from);
+    const toKnown = touched.has(item.edge.to);
+    if (fromKnown && toKnown) {
+      kept.push(item.edge);
+      continue;
+    }
+    if (fromKnown && toHit) {
+      kept.push(item.edge);
+      touched.add(item.edge.to);
+      continue;
+    }
+    if (toKnown && fromHit) {
+      kept.push(item.edge);
+      touched.add(item.edge.from);
+    }
   }
 
   const anchorId = [...touched].sort((a, b) => tokenHits(b, tokens) - tokenHits(a, tokens))[0];

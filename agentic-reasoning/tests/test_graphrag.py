@@ -76,6 +76,15 @@ class TestExtractKeywords:
         # Should contain substantive terms
         assert len(keywords) > 0
 
+    def test_prefers_the_drug_name_over_short_words(self):
+        keywords = _extract_keywords(
+            "If blood pressure stays high on the Maharashtra protocol, "
+            "what are the later drug steps after amlodipine 5 mg?"
+        )
+        assert keywords[0] == "Maharashtra"
+        assert "amlodipine" in keywords
+        assert "high" not in keywords
+
     def test_max_keywords_respected(self):
         text = "alpha beta gamma delta epsilon zeta eta theta iota kappa"
         keywords = _extract_keywords(text, max_keywords=3)
