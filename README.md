@@ -1,170 +1,126 @@
-# Healthcare Platform
+# Clinical Trials Matching Platform
 
-**Local-first, open‑source clinical trial matching.**
-No API keys. No cloud. Just `git clone` + `docker-compose up`.
+Retrieve evidence from a medical PDF, then answer from that evidence. Ingestion extracts the text, chunks it, embeds it in Qdrant, and writes a knowledge graph to Neo4j. The reasoning API searches both stores and sends the retrieved passages to an LLM.
 
-also a space heater that occasionally outputs a JSON file
+The public demo is [demo.ronitsaxena.in](https://demo.ronitsaxena.in). It serves one frozen document, the WHO HEARTS hypertension protocol (`WHO-NMH-NVI-19.8`). Setup for that host is in [`deploy/demo/README.md`](deploy/demo/README.md).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Made with Python](https://img.shields.io/badge/Python-3.12-blue)](https://python.org)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED)](https://docker.com)
-![Compliance: HIPAA Aligned](https://img.shields.io/badge/Compliance-HIPAA--Aligned-green)
+
 ---
 
 https://github.com/user-attachments/assets/f4dd970b-4de6-4a6c-9e50-d3c7d2aaed4c
 
----
-
-The clip above is the production UI. The legacy UI [demo video](https://www.ronitsaxena.in/projects/clinical-trial-matching-api/) is still up, or read on for setup instructions, architecture overview, and troubleshooting tips.
+The clip is the current UI. An older walkthrough is still at [ronitsaxena.in](https://www.ronitsaxena.in/projects/clinical-trial-matching-api/).
 
 ---
 
-## What this repository is (and isn't)
+## Repository
 
-This is a **local-first, consolidated quickstart** — not the production codebase.
+This is the repository you clone and the one the hosted demo deploys. The modules below were brought in from earlier projects. Architecture notes live in [`clinical-platform-manifest`](https://github.com/ronit22203/clinical-platform-manifest).
 
-The production infrastructure is intentionally split across specialized repositories. Each one is optimized for a single concern and independently deployable. This monorepo exists so that anyone can run the full end-to-end system on a laptop with a single `git clone`, without configuring cloud credentials, GPU hardware, or distributed infrastructure.
-
-| This module | Origin repo | What was simplified for local |
+| Module | Earlier repo | What it does here |
 | --- | --- | --- |
-| `agentic-reasoning` | [`clinical-graphrag-agents`](https://github.com/ronit22203/clinical-graphrag-agents) | Temporal durable workflows and LangGraph routing replaced by a deterministic two-phase pipeline (ADR-008) |
-| `data-ingestion` | [`ingestion-layer-graphrag`](https://github.com/ronit22203/ingestion-layer-graphrag) | AWS GPU-accelerated OCR (g4dn/T4) swapped for local Surya (MPS/CPU) |
-| `data-acquisition` | [`aws-data-acquisition`](https://github.com/ronit22203/aws-data-acquisition) | Multi-cloud S3 → Azure fallback chain still present; S3/Azure credentials optional |
-| LLM inference | [`core-llm-inference`](https://github.com/ronit22203/core-llm-inference) | SGLang production engine (RTX 5080, continuous batching) swapped for LM Studio or Ollama locally |
+| `data-acquisition` | [`aws-data-acquisition`](https://github.com/ronit22203/aws-data-acquisition) | Downloads PDFs (medRxiv by default) |
+| `data-ingestion` | [`ingestion-layer-graphrag`](https://github.com/ronit22203/ingestion-layer-graphrag) | Surya OCR, cleaning, chunking, Qdrant, Neo4j |
+| `agentic-reasoning` | [`clinical-graphrag-agents`](https://github.com/ronit22203/clinical-graphrag-agents) | Retrieval, then synthesis |
+| `core-llm-inference` | [`core-llm-inference`](https://github.com/ronit22203/core-llm-inference) | Optional local SGLang server |
+| `palantir-blueprint` | — | React + Blueprint.js UI |
 
-Architecture decisions and failure register: [`clinical-platform-manifest`](https://github.com/ronit22203/clinical-platform-manifest).
+Local synthesis uses Ollama (`medgemma:4b`) or LM Studio. The hosted demo sends synthesis to Packet Token Factory and does not run Surya or the ingestion API. Graph extraction during ingest uses Ollama at `localhost:11434`.
 
-## Quickstart (5 minutes)
+## Quickstart
 
 ```bash
 git clone https://github.com/ronit22203/clinical-trials-matching-platform
 cd clinical-trials-matching-platform
-make bootstrap          # checks dependencies + creates .env.local
-make up                 # starts Neo4j, Qdrant
-make fetch MAX_PDFS=5   # downloads sample PDFs
-make ingest             # OCR → chunk → embed → graph
-make reasoning-run-query QUERY="What biomarkers predict sepsis mortality?"
+make bootstrap          # Python and Node deps, and .env.local from the example
+make up                 # Neo4j and Qdrant
+ollama pull medgemma:4b # graph extraction and the default reasoning model
+make fetch MAX_PDFS=2   # medRxiv PDFs; or place your own under data/pdfs
+make ingest             # OCR, chunk, embed, graph
+make reasoning-run-query QUERY="What is the starting treatment in this protocol?"
 ```
 
----
+`make dev` starts Ollama if needed, the reasoning API on `:8000`, the ingestion API on `:8002`, and the UI on `:5173`.
 
-## Architecture (4 modules)
+To ingest one PDF you already have, from `data-ingestion`:
 
-| Module | What it does |
-| -------- | -------------- |
-| `data-acquisition` | Fetches PDFs from medRxiv, PubMed, ClinicalTrials |
-| `data-ingestion` | OCR (Surya) → PII redaction → chunking → Qdrant + Neo4j |
-| `agentic-reasoning` | Deterministic two-phase pipeline: GraphRAG retrieval → LLM synthesis (LM Studio / SGLang / Ollama) |
-| `palantir-blueprint` | React + Blueprint.js dashboard for clinicians (Vite, hot-reload) |
+```bash
+.venv/bin/python scripts/run_pipeline.py --config ../config/app.yaml --input-dir ../data/pdfs --max-pdfs 1
+```
 
----
+Stop Qdrant and Neo4j before `make demo-snapshot`. The snapshot script refuses to copy a live database.
 
-## Services
+## Local services
 
-| Service | URL | Credentials |
-| --------- | ----- | ------------- |
-| Neo4j Browser | <http://localhost:7474> | - |
-| Qdrant Dashboard | <http://localhost:6333/dashboard> | – |
-| Reasoning API | <http://localhost:8000> | – |
-| UI Dev Server | <http://localhost:5173> | – |
+| Service | URL | Notes |
+| --- | --- | --- |
+| Neo4j Browser | http://localhost:7474 | `neo4j` / `testpassword` on a fresh local volume |
+| Qdrant | http://localhost:6333/dashboard | collection `medical_papers` |
+| Reasoning API | http://localhost:8000 | |
+| Ingestion API | http://localhost:8002 | not used by the hosted demo |
+| UI | http://localhost:5173 | `make blueprint-dev` |
 
----
+An existing Neo4j directory keeps the password it was created with. `NEO4J_AUTH` applies only on the first boot.
 
 ## Make targets
 
-All `make` commands now live in the **repo root**. For module-level control, use the namespaced targets: `reasoning-*`, `acquisition-*`, and `ingestion-*`.
-
 ```bash
-make up                         # start shared Docker services
-make fetch MAX_PDFS=5           # download PDFs
-make ingestion-run N=5          # run the ingestion pipeline directly
-make reasoning-run-query QUERY="..."  # one-shot reasoning query
-make reasoning-serve-api        # start the FastAPI backend
-make blueprint-dev              # start the Blueprint.js UI dev server (:5173)
-make help                       # list the full root control surface
+make help
+make up
+make down
+make fetch MAX_PDFS=2
+make ingest N=2
+make reasoning-serve            # API on :8000
+make blueprint-dev              # UI on :5173
+make reasoning-download-models  # BGE embedder and reranker
+make demo-snapshot              # after Qdrant and Neo4j are stopped
+make demo-up                    # hosted stack, docker-compose.demo.yml
 ```
 
----
+`make help` lists the rest, including benchmarks and the SGLang targets.
 
 ## Configuration
 
-- **`config/app.yaml`** – the single non-secret source of truth for ingestion, acquisition, and agent/tool config
-- **`.env.local`** – ports, URLs, secrets (gitignored; copy from `.env.local.example`)
+`config/app.yaml` is the non-secret config. `.env.local` is gitignored and is created by `make bootstrap` from `.env.local.example`.
 
-Change any setting → rerun `make ingest` – deterministic rebuild.
-
----
+The reasoning model is `ollama/medgemma:4b` unless `LLM_MODEL` is set. The value must include a provider prefix: `ollama/`, `lmstudio/`, or `sglang/`. A bare Hugging Face id is not enough. Token Factory uses `sglang/<model id>` with `SGLANG_BASE_URL` and `LLM_API_KEY`.
 
 ## Prerequisites
 
-- [Docker Desktop](https://docker.com) (Compose v2)
-- Python 3.12+ + Node.js 20+
-- LLM backend — pick one:
-  - **[LM Studio](https://lmstudio.ai)** (default; local, no GPU required)
-  - **[SGLang](https://github.com/sgl-project/sglang)** (production; recommended for GPU, e.g. RTX 5080)
-  - **[Ollama](https://ollama.ai)** (`brew install ollama`) — alternative
+- Docker Desktop with Compose v2
+- Python 3.12 and Node.js 20
+- [Ollama](https://ollama.com) with `medgemma:4b`, or [LM Studio](https://lmstudio.ai) on `http://localhost:1234/v1`
+- For a GPU inference server, the `inference-*` Make targets in `core-llm-inference`
 
-### LM Studio / Ollama models
+## Troubleshooting
 
-Pull `qwen3:8b` (reasoning) for whichever backend you use. The model name is set in `config/app.yaml` — prefix it with `lmstudio/`, `sglang/`, or `ollama/` to select the backend:
+**Port already in use.** `lsof -i :7474` (Neo4j), `:6333` (Qdrant), `:8000` (reasoning), `:8002` (ingestion), `:5173` (UI). `make dev-kill` clears `:8000`, `:8002`, and `:5173`.
 
-```yaml
-# config/app.yaml
-agent:
-  model: "lmstudio/qwen3-8b"   # or sglang/qwen3-8b, ollama/qwen3:8b
-```
+**Neo4j authentication failed.** The data directory already has a password. Use that password, or wipe the local volume with `docker compose -f docker-compose.local.yml down` and remove `data/neo4j` before `make up`. `down -v` does not remove these bind mounts.
 
----
+**No model response.** Ollama: `ollama serve` in another terminal, and `ollama pull medgemma:4b`. LM Studio: the server must be on `http://localhost:1234/v1`. Token Factory: `make demo-smoke-llm` after `LLM_API_KEY` and `SGLANG_BASE_URL` are set. The smoke command does not print the key.
 
-## Troubleshooting (common)
+**Empty knowledge graph.** The graph stage calls Ollama. If it is down, ingest logs `kg_extractor_unavailable` and writes no relationships.
 
-**Port conflict?**
-`lsof -i :7474` (Neo4j) / `:6333` (Qdrant) / `:8000` (API) / `:5173` (UI)
-
-**Neo4j password mismatch?**
-`docker compose -f docker-compose.local.yml down -v && make up`
-
-**LLM backend not responding?**
-
-- LM Studio: ensure the server is running on `http://localhost:1234/v1`
-- SGLang: `SGLANG_BASE_URL=http://localhost:30000/v1` (set in `.env.local`)
-- Ollama: `ollama serve` (in a separate terminal)
-
-**UI shows stale data?**
-Ensure the reasoning API (`:8000`) and ingestion API (`:8001`) are running, then hard-refresh the browser. Copy `palantir-blueprint/.env.local.example` → `.env.local` and check the `VITE_API_*` URLs match your setup.
-
----
+**Qdrant looks unhealthy locally.** `docker-compose.local.yml` healthchecks with `curl`, which that image does not include. The API on `:6333` can still be fine. The demo compose file checks the port directly.
 
 ## Data layout
 
 ```
 data/
-├── pdfs/          # raw PDFs (input)
-├── artifacts/     # ocr/, markdown/, cleaned/, chunks/
-├── neo4j/         # graph DB
-└── qdrant/        # vector DB
+├── pdfs/             # input PDFs
+├── artifacts/        # OCR, markdown, cleaned text, chunks
+├── models/           # BGE embedder and reranker
+├── neo4j/            # graph database
+├── qdrant/           # vector database
+└── demo-snapshots/   # restorable demo corpora (gitignored)
 ```
 
----
+PDFs and snapshots are not committed.
 
-## Built with
+## Hosted demo
 
-- **Surya OCR** (MPS/CPU)
-- **Qdrant** (vector search)
-- **Neo4j** (graph reasoning)
-- **LM Studio / SGLang / Ollama** (local LLM inference — model-agnostic via `config/app.yaml`)
-
----
-
-# Issues
-
-Infrastructure is heavy (multiple Docker services) → consider lightweight alternatives for local dev.
-
-It is big and slow
-
-Might be overkill for simple use cases → modular design allows swapping components, currently focusing on simplification and product reliability. Collaboration welcome
-
----
-
-**Questions?** Open an issue or reach out.
-`CHPA®` · `AI-102` · `DP-100` – compliant by design.
+The VM runs Caddy, the reasoning API, Qdrant, and Neo4j. Synthesis goes to Packet Token Factory. Publish a new corpus by snapshotting a stopped local database, copying the tarball to `/opt/demo/data/demo-snapshots/`, and running `deploy/demo/rollback-snapshot.sh`. The steps, login hash, and rate limits are in [`deploy/demo/README.md`](deploy/demo/README.md).
