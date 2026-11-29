@@ -39,7 +39,7 @@ type DetailPane = "provenance" | "graph";
 const DEMO_QUERIES = [
   "In the Maharashtra hypertension protocol, what is the starting drug and dose, and when is blood pressure checked again?",
   "If blood pressure stays high on the Maharashtra protocol, what are the later drug steps after amlodipine 5 mg?",
-  "What nivolumab dose does this protocol specify?",
+  "What does the Maharashtra protocol say to do if systolic blood pressure is 180 or higher?",
 ];
 
 const FILTER_OPTIONS = {
