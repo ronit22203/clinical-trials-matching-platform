@@ -381,8 +381,8 @@ export interface SourcePageLayout {
 }
 
 /**
- * PDF for a retrieval source. Reasoning resolves ``NCT01621490.pdf`` to
- * ``NCT01621490/protocol.pdf``. The browser must send the session token;
+ * PDF for a retrieval source. Reasoning resolves the source name to a file
+ * under data/pdfs. The browser must send the session token;
  * pdf.js will not.
  */
 export function getPdfSourceUrl(source: string): string {

@@ -412,6 +412,15 @@ def test_query_limit_returns_429(
     assert second.headers["retry-after"] == "60"
 
 
+def test_resolve_source_pdf_finds_file_directly_under_pdf_root(tmp_path) -> None:
+    pdf = tmp_path / "WHO-NMH-NVI-19.8.pdf"
+    pdf.write_bytes(b"%PDF")
+
+    found = server.resolve_source_pdf(tmp_path, "WHO-NMH-NVI-19.8.pdf")
+
+    assert found == pdf
+
+
 def test_resolve_source_pdf_finds_protocol_inside_nct_folder(tmp_path) -> None:
     folder = tmp_path / "raw" / "clinical_trials" / "NCT01621490"
     folder.mkdir(parents=True)

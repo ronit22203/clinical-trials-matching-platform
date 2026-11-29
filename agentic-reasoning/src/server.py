@@ -567,15 +567,23 @@ def document_identity(pdf_root: Path, source: str) -> dict[str, str] | None:
 def resolve_source_pdf(pdf_root: Path, source: str) -> Path | None:
     """Find a protocol PDF from a retrieval source name.
 
-    Indexed sources are ``{nct}.pdf``. The downloaded file is
-    ``{nct}/protocol.pdf``, so a filename search alone misses it.
+    A source such as ``WHO-NMH-NVI-19.8.pdf`` may sit directly in ``data/pdfs``.
+    Older downloads live at ``data/pdfs/raw/{id}/protocol.pdf``.
     """
     slug = source_slug(source)
-    raw_root = pdf_root / "raw"
-    if slug is None or not raw_root.is_dir():
+    if slug is None:
         return None
 
     raw_name = Path(source).name
+    if raw_name.lower().endswith(".pdf"):
+        named = pdf_root / raw_name
+        if named.is_file():
+            return named
+
+    raw_root = pdf_root / "raw"
+    if not raw_root.is_dir():
+        return None
+
     direct = raw_root / source
     if direct.is_file() and direct.suffix.lower() == ".pdf":
         return direct

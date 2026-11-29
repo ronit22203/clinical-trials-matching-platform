@@ -37,9 +37,9 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 type DetailPane = "provenance" | "graph";
 
 const DEMO_QUERIES = [
-  "What nivolumab dose and schedule does part 1 of the advanced melanoma study use?",
-  "On which days of each 56-day cycle is nivolumab infused in part 1?",
-  "What nivolumab and ipilimumab doses does the combination arm use?",
+  "In the Maharashtra hypertension protocol, what is the starting drug and dose, and when is blood pressure checked again?",
+  "If blood pressure stays high on the Maharashtra protocol, what are the later drug steps after amlodipine 5 mg?",
+  "What nivolumab dose does this protocol specify?",
 ];
 
 const FILTER_OPTIONS = {
