@@ -30,7 +30,7 @@ ufw --force enable
 
 if [[ ! -f /opt/demo/docker-compose.demo.yml ]]; then
   rm -rf /opt/demo
-  git clone --depth 1 https://github.com/ronit22203/healthcare-platform.git /opt/demo
+  git clone --depth 1 https://github.com/ronit22203/clinical-trials-matching-platform.git /opt/demo
 fi
 
 install -d -m 0755 /opt/demo/data/qdrant /opt/demo/data/neo4j /opt/demo/data/models \

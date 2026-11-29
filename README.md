@@ -37,8 +37,8 @@ Architecture decisions and failure register: [`clinical-platform-manifest`](http
 ## Quickstart (5 minutes)
 
 ```bash
-git clone https://github.com/ronit22203/healthcare-platform
-cd healthcare-platform
+git clone https://github.com/ronit22203/clinical-trials-matching-platform
+cd clinical-trials-matching-platform
 make bootstrap          # checks dependencies + creates .env.local
 make up                 # starts Neo4j, Qdrant
 make fetch MAX_PDFS=5   # downloads sample PDFs
