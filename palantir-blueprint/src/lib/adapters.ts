@@ -283,6 +283,7 @@ export function focusProvenanceGraph(
     if (seen.has(key)) return [];
     if (normalized.from.trim().toUpperCase() === normalized.to.trim().toUpperCase()) return [];
     if (tailIsFragment(normalized.to)) return [];
+    if (entityIsGeneric(normalized.from) || entityIsGeneric(normalized.to)) return [];
     seen.add(key);
     return [normalized];
   });

@@ -70,4 +70,21 @@ describe("provenance graph", () => {
     expect(focused.edges.map((edge) => edge.label).sort()).toEqual(["CAUSES", "TREATS"]);
     expect(focused.nodes.map((node) => node.label)).not.toContain("root");
   });
+
+  it("drops an edge that names a generic endpoint such as TREATMENT", () => {
+    const focused = focusProvenanceGraph(
+      {
+        nodes: [],
+        edges: [
+          { from: "TREATMENT", to: "HYPERTENSION", label: "TREATS" },
+          { from: "AMLODIPINE", to: "HYPERTENSION", label: "TREATS" },
+        ],
+      },
+      "What is the starting amlodipine dose for hypertension?",
+    );
+
+    expect(focused.edges).toEqual([
+      { from: "AMLODIPINE", to: "HYPERTENSION", label: "TREATS" },
+    ]);
+  });
 });

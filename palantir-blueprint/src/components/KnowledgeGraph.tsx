@@ -3,6 +3,10 @@ import { Tag, Intent } from "@blueprintjs/core";
 
 type NodeType = "patient" | "condition" | "medication" | "lab" | "trial" | "relation";
 
+function tally(count: number, singular: string): string {
+  return `${count} ${singular}${count === 1 ? "" : "s"}`;
+}
+
 interface GraphNode {
   id: string;
   label: string;
@@ -211,7 +215,7 @@ export default function KnowledgeGraph({ onTrialClick, highlightedNct, nodes: pr
     return (
       <div className="knowledge-graph">
         <div className="knowledge-graph-toolbar">
-          <span className="section-label">0 nodes · 0 edges</span>
+          <span className="section-label">{tally(0, "node")} · {tally(0, "edge")}</span>
         </div>
         <div className="knowledge-graph-empty">
           <span style={{ fontFamily: "var(--text-mono)", fontSize: 11, color: "var(--text-dim)" }}>
@@ -226,7 +230,7 @@ export default function KnowledgeGraph({ onTrialClick, highlightedNct, nodes: pr
     <div className="knowledge-graph">
       <div className="knowledge-graph-toolbar">
         <span className="section-label">
-          {renderedNodes.length} nodes · {liveEdges.length} edges
+          {tally(renderedNodes.length, "node")} · {tally(liveEdges.length, "edge")}
         </span>
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
           {selectedNode && (
