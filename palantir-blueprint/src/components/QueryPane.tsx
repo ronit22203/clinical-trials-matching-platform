@@ -24,7 +24,6 @@ import { ApiError, fetchPdfObjectUrl, fetchSourcePageLayout } from "../lib/api";
 import type { SourcePageLayout } from "../lib/api";
 import { useQueryPoll } from "../lib/useQueryPoll";
 import type { ActiveDocumentContext } from "../lib/api";
-import KnowledgeGraph from "./KnowledgeGraph";
 
 // Configure PDF.js worker (served from node_modules via Vite's new URL() bundling)
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
@@ -560,7 +559,6 @@ export default function QueryPane({
   const {
     queryState,
     results: liveResults,
-    graph: liveGraph,
     meta: liveMeta,
     errorMsg: liveErrorMsg,
     emptyOutcome,
@@ -604,10 +602,6 @@ export default function QueryPane({
       if (activeFilters.strategy.length > 0 && !activeFilters.strategy.includes(r.strategy)) return false;
       return true;
     });
-  }
-
-  function handleGraphTrialClick(nctId: string) {
-    setHighlighted(nctId);
   }
 
   // ── Effects ──────────────────────────────────────────────────
@@ -892,11 +886,10 @@ export default function QueryPane({
 
   function renderGraphPanel() {
     return (
-      <KnowledgeGraph
-        onTrialClick={handleGraphTrialClick}
-        highlightedNct={highlightedNct}
-        nodes={liveGraph?.nodes}
-        edges={liveGraph?.edges}
+      <NonIdealState
+        icon="diagram-tree"
+        title="Knowledge graph paused"
+        description="Relationship diagrams are hidden until the extracted links match the document."
       />
     );
   }

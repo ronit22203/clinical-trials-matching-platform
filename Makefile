@@ -99,7 +99,7 @@ FETCHER_SCRIPT = $(if $(filter clinical_trials,$(SOURCE)),clinical_trials_pdf.py
 	reasoning-download-models reasoning-sglang-run reasoning-sglang-run-query \
 	simple-ui-serve \
 	blueprint-install blueprint-dev blueprint-build blueprint-preview blueprint-clean \
-	demo-smoke-llm demo-snapshot demo-up demo-down \
+	demo demo-smoke-llm demo-snapshot demo-up demo-down \
 	acquisition-install acquisition-test acquisition-fetch acquisition-source-validate \
 	acquisition-source-search acquisition-source-fetch \
 	ingestion-install ingestion-api ingestion-test ingestion-test-processors ingestion-test-embedder \
@@ -575,6 +575,9 @@ demo-smoke-llm: ## Probe Token Factory using LLM_API_KEY (the key is not printed
 
 demo-snapshot: ## Package Qdrant, Neo4j, and the BGE cache into data/demo-snapshots
 	@bash deploy/demo/snapshot.sh
+
+demo: ## Rebuild and restart the demo reasoning API and UI
+	@docker compose --env-file .env -f docker-compose.demo.yml up -d --build reasoning caddy
 
 demo-up: ## Build and start the hosted demo stack
 	@docker compose --env-file .env -f docker-compose.demo.yml up -d --build
