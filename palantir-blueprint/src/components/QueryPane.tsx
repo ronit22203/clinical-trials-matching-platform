@@ -37,9 +37,9 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 type DetailPane = "provenance" | "graph";
 
 const DEMO_QUERIES = [
-  "In the Maharashtra hypertension protocol, what is the starting drug and dose, and when is blood pressure checked again?",
-  "If blood pressure stays high on the Maharashtra protocol, what are the later drug steps after amlodipine 5 mg?",
-  "What does the Maharashtra protocol say to do if systolic blood pressure is 180 or higher?",
+  "What does this booklet say a person with type 1 diabetes needs every day?",
+  "What A1C goal does the booklet give for many people with diabetes, and what blood pressure goal does it give for most people?",
+  "What does the booklet say happens to gestational diabetes after the baby is born?",
 ];
 
 const FILTER_OPTIONS = {

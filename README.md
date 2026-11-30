@@ -2,7 +2,7 @@
 
 Retrieve evidence from a medical PDF, then answer from that evidence. Ingestion extracts the text, chunks it, embeds it in Qdrant, and writes a knowledge graph to Neo4j. The reasoning API searches both stores and sends the retrieved passages to an LLM.
 
-The public demo is [demo.ronitsaxena.in](https://demo.ronitsaxena.in). It serves one frozen document, the WHO HEARTS hypertension protocol (`WHO-NMH-NVI-19.8`). Setup for that host is in [`deploy/demo/README.md`](deploy/demo/README.md).
+The public demo is [demo.ronitsaxena.in](https://demo.ronitsaxena.in). It serves one frozen document, the NIDDK booklet `NIDDK-4-Steps-Manage-Your-Diabetes`. Setup for that host is in [`deploy/demo/README.md`](deploy/demo/README.md).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Made with Python](https://img.shields.io/badge/Python-3.12-blue)](https://python.org)
