@@ -4,10 +4,11 @@ import clsx from "clsx";
 import Navigation from "./components/Navigation";
 import LoginPage from "./components/LoginPage";
 import LeftPane from "./components/LeftPane";
-import type { QueryHistoryItem, PatientRecord } from "./components/LeftPane";
+import type { QueryHistoryItem } from "./components/LeftPane";
 import QueryPane from "./components/QueryPane";
 import IngestionPane from "./components/IngestionPane";
 import type { ActiveDocumentContext } from "./lib/api";
+import type { TrialResult } from "./lib/adapters";
 import { clearToken, getToken } from "./lib/api";
 
 const PANE_MIN = 160;
@@ -26,12 +27,11 @@ export default function App() {
   const [theme, setTheme]               = useState<ThemeMode>(getInitialTheme);
   const [paneWidth, setPaneWidth]       = useState(PANE_DEFAULT);
   const [collapsed, setCollapsed]       = useState(false);
-  // Start with the empty patient-context panel out of the way.
-  const [leftCollapsed, setLeftCollapsed] = useState(true);
+  const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [dragging, setDragging]         = useState(false);
-  // Session history + patient context
   const [history, setHistory]           = useState<QueryHistoryItem[]>([]);
-  const [patientRecord, setRecord]      = useState<PatientRecord>({ name: "", mrn: "", dob: "", chief: "", allergies: "", meds: "" });
+  const [retrievedChunks, setRetrievedChunks] = useState<TrialResult[]>([]);
+  const [selectedChunkId, setSelectedChunkId] = useState<string | number | null>(null);
   const [externalFill, setExternalFill] = useState<string | undefined>(undefined);
   const [activeDocument, setActiveDocument] = useState<ActiveDocumentContext | null>(null);
   const dragStartX  = useRef(0);
@@ -82,6 +82,13 @@ export default function App() {
     setExternalFill(q);
   }
 
+  const handleResultsChange = useCallback((next: TrialResult[]) => {
+    setRetrievedChunks(next);
+    setSelectedChunkId((current) => (
+      current != null && next.some((chunk) => chunk.id === current) ? current : (next[0]?.id ?? null)
+    ));
+  }, []);
+
   function handleLogout() {
     clearToken();
     setIsAuthenticated(false);
@@ -114,7 +121,7 @@ export default function App() {
         {/* LeftPane with animated width */}
         <div
           style={{
-            width: leftCollapsed ? 0 : 200,
+            width: leftCollapsed ? 0 : 280,
             flexShrink: 0,
             overflow: "hidden",
             transition: "width 0.22s cubic-bezier(0.4,0,0.2,1)",
@@ -124,8 +131,9 @@ export default function App() {
             history={history}
             onSelect={handleSelectHistory}
             onClearHistory={() => setHistory([])}
-            record={patientRecord}
-            onUpdateRecord={setRecord}
+            chunks={retrievedChunks}
+            selectedChunkId={selectedChunkId}
+            onSelectChunk={setSelectedChunkId}
           />
         </div>
 
@@ -191,6 +199,8 @@ export default function App() {
           externalFill={externalFill}
           activeDocument={activeDocument}
           onQueryComplete={handleQueryComplete}
+          onResultsChange={handleResultsChange}
+          selectedResultId={selectedChunkId}
         />
 
         {/* Drag handle + collapse toggle for right pane */}

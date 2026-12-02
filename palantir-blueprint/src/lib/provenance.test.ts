@@ -108,4 +108,27 @@ describe("provenance graph", () => {
       { from: "AMLODIPINE", to: "TELMISARTAN", label: "TREATS" },
     ]);
   });
+
+  it("draws the numeric goals instead of the diabetes heading star", () => {
+    const focused = focusProvenanceGraph(
+      {
+        nodes: [],
+        edges: [
+          { from: "DIABETES", to: "LIFELONG", label: "TREATS" },
+          { from: "DIABETES", to: "DIABETES ABCS", label: "TREATS" },
+          { from: "DIABETES", to: "LIVE WITH DIABETES", label: "TREATS" },
+          { from: "A1C", to: "YOUR", label: "MEASURED_BY" },
+          { from: "A1C", to: "7", label: "MEASURED_BY" },
+          { from: "BLOOD PRESSURE", to: "140/90", label: "MEASURED_BY" },
+          { from: "HIGH BLOOD PRESSURE", to: "STROKE", label: "CAUSES" },
+        ],
+      },
+      "What A1C goal does the booklet give for many people with diabetes, and what blood pressure goal does it give for most people?",
+    );
+
+    expect(focused.edges).toEqual([
+      { from: "A1C", to: "7", label: "MEASURED_BY" },
+      { from: "BLOOD PRESSURE", to: "140/90", label: "MEASURED_BY" },
+    ]);
+  });
 });

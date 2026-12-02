@@ -121,9 +121,7 @@ function adaptMatchProvenance(match: BackendMatch): ProvenanceSource {
 }
 
 export function adaptResult(match: BackendMatch, index: number): TrialResult {
-  const firstEv = match.evidence[0];
-  // Use the first triplet head as the "NCT ID" placeholder — most meaningful available identifier
-  const nct = firstEv?.head ?? `CHUNK-${match.chunkIndex}`;
+  const nct = `CHUNK-${match.chunkIndex}`;
   // Extract a title from context breadcrumb or fall back to content prefix
   const title = match.context
     ? match.context.replace(/^Context:\s*/i, "").replace(/\n+.*$/s, "").trim()
@@ -250,7 +248,15 @@ function provenanceTokens(query: string): string[] {
   return query
     .toLowerCase()
     .split(/[^a-z0-9]+/)
-    .filter((token) => token.length >= 4 && !WEAK_QUERY_WORDS.has(token));
+    .filter((token) => (
+      !WEAK_QUERY_WORDS.has(token)
+      && (token.length >= 4 || (token.length >= 3 && /\d/.test(token)))
+    ));
+}
+
+function isMeasuredValue(name: string): boolean {
+  const trimmed = name.trim();
+  return /^\d/.test(trimmed) && trimmed.split(/\s+/).length === 1;
 }
 
 function entityIsGeneric(name: string): boolean {
@@ -282,7 +288,7 @@ export function focusProvenanceGraph(
     const key = `${normalized.from}|${normalized.label}|${normalized.to}`.toUpperCase();
     if (seen.has(key)) return [];
     if (normalized.from.trim().toUpperCase() === normalized.to.trim().toUpperCase()) return [];
-    if (tailIsFragment(normalized.to)) return [];
+    if (tailIsFragment(normalized.to) && !isMeasuredValue(normalized.to)) return [];
     if (entityIsGeneric(normalized.from) || entityIsGeneric(normalized.to)) return [];
     seen.add(key);
     return [normalized];
@@ -301,6 +307,32 @@ export function focusProvenanceGraph(
 
   const kept: GraphEdge[] = [];
   const touched = new Set<string>();
+  const goalEdges = ranked.filter((item) => (
+    isMeasuredValue(item.edge.from) || isMeasuredValue(item.edge.to)
+  ));
+  if (goalEdges.length > 0) {
+    const covered = new Set<string>();
+    const ordered = [...goalEdges].sort((a, b) => {
+      const exact = (item: { edge: GraphEdge }) => {
+        const names = [item.edge.from, item.edge.to].map((name) => name.toUpperCase());
+        return names.some((name) => tokens.some((token) => name === token.toUpperCase())) ? 1 : 0;
+      };
+      return exact(b) - exact(a) || b.score - a.score;
+    });
+    for (const item of ordered) {
+      if (kept.length >= PROVENANCE_EDGE_LIMIT) break;
+      const hits = tokens.filter((token) => (
+        item.edge.from.toUpperCase().includes(token.toUpperCase())
+        || item.edge.to.toUpperCase().includes(token.toUpperCase())
+      ));
+      if (hits.length === 0 || hits.every((token) => covered.has(token))) continue;
+      kept.push(item.edge);
+      hits.forEach((token) => covered.add(token));
+      touched.add(item.edge.from);
+      touched.add(item.edge.to);
+    }
+  }
+  if (kept.length === 0) {
   const seed = ranked[0];
   kept.push(seed.edge);
   touched.add(seed.edge.from);
@@ -325,6 +357,7 @@ export function focusProvenanceGraph(
       kept.push(item.edge);
       touched.add(item.edge.from);
     }
+  }
   }
 
   const anchorId = [...touched].sort((a, b) => tokenHits(b, tokens) - tokenHits(a, tokens))[0];

@@ -3,9 +3,7 @@ import {
   Callout,
   Card,
   Classes,
-  Divider,
   Elevation,
-  Icon,
   InputGroup,
   Intent,
   NonIdealState,
@@ -54,12 +52,6 @@ function pdfUnavailableMessage(message: string): string {
     return "The hosted demo does not serve protocol PDFs. The citation text above is the retrieved evidence.";
   }
   return message;
-}
-
-function enrollmentIntent(status: string): Intent {
-  if (status === "Recruiting") return Intent.SUCCESS;
-  if (status === "Completed") return Intent.NONE;
-  return Intent.WARNING;
 }
 
 // ─── Sub-components ───────────────────────────────────────────
@@ -238,6 +230,7 @@ function PdfViewer({ source, page, highlightText }: { source: string; page: numb
   }
 
   useEffect(() => {
+    setPage(page);
     const ctrl = new AbortController();
     let objectUrl: string | null = null;
     setFileUrl(null);
@@ -365,7 +358,7 @@ function SkeletonCard() {
 }
 
 function ProvenanceChunk({ prov }: { prov: ProvenanceSource }) {
-  const [showPdf, setShowPdf] = useState(false);
+  const [showPdf, setShowPdf] = useState(true);
   const metaFields: [string, string][] = [
     ["SOURCE", prov.source],
     [CHAR_OFFSET_LABEL, prov.charRange],
@@ -422,96 +415,6 @@ function ProvenanceChunk({ prov }: { prov: ProvenanceSource }) {
   );
 }
 
-function ResultCard({
-  result,
-  expanded,
-  highlighted,
-  clinicianMode,
-  onToggle,
-}: {
-  result: TrialResult;
-  expanded: boolean;
-  highlighted: boolean;
-  clinicianMode: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <Card
-      elevation={expanded ? Elevation.TWO : Elevation.ONE}
-      style={{
-        padding: "10px 14px",
-        outline: highlighted ? "2px solid var(--focus-ring)" : "none",
-        transition: "outline 0.15s",
-      }}
-    >
-      {/* Header — clickable to expand */}
-      <div
-        style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, marginBottom: 6, cursor: "pointer" }}
-        onClick={onToggle}
-      >
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4, flexWrap: "wrap" }}>
-            <Tag minimal intent={Intent.PRIMARY} style={{ fontFamily: "var(--text-mono)", fontSize: 10 }}>
-              {result.nct}
-            </Tag>
-            <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-primary)" }}>{result.title}</span>
-          </div>
-          <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-            <Tag minimal>{result.phase}</Tag>
-            <Tag minimal intent={enrollmentIntent(result.enrollmentStatus)}>{result.enrollmentStatus}</Tag>
-            <span style={{ fontFamily: "var(--text-mono)", fontSize: 10, color: "var(--text-dim)" }}>{result.sponsor}</span>
-          </div>
-        </div>
-        <div style={{ display: "flex", gap: 5, alignItems: "center", flexShrink: 0 }}>
-          {!clinicianMode && <Tag minimal>{result.strategy}</Tag>}
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
-            <Tag minimal>match {result.matchScore.toFixed(2)}</Tag>
-            <div style={{ width: 36, height: 2, borderRadius: 1, background: "var(--border)", overflow: "hidden" }}>
-              <div style={{
-                height: "100%",
-                width: `${Math.max(0, Math.min(result.matchScore, 1)) * 100}%`,
-                background: "var(--text-dim)",
-                borderRadius: 1,
-                transition: "width 0.3s var(--ease-out)",
-              }} />
-            </div>
-          </div>
-          <Icon icon={expanded ? "chevron-up" : "chevron-down"} size={12} color="var(--text-dim)" />
-        </div>
-      </div>
-
-      {/* Snippet */}
-      <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.6 }}>{result.snippet}</p>
-      <div style={{ marginTop: 5, fontFamily: "var(--text-mono)", fontSize: 10, color: "var(--text-dim)" }}>
-        {result.source}
-        {!clinicianMode && ` · ${result.location}`}
-      </div>
-
-      {/* Inline provenance */}
-      {expanded && (
-        <div style={{ marginTop: 12 }}>
-          <Divider style={{ margin: "0 0 10px" }} />
-          {/* Matched criteria — shown only on expand */}
-          <div style={{ display: "flex", gap: 5, marginBottom: 10, flexWrap: "wrap", alignItems: "center" }}>
-            <span style={{ fontFamily: "var(--text-mono)", fontSize: 9, color: "var(--text-dim)" }}>MATCHED:</span>
-            {result.matchedCriteria.map((c) => (
-              <Tag key={c} minimal intent={Intent.PRIMARY} style={{ fontSize: 10 }}>{c}</Tag>
-            ))}
-          </div>
-          <div className="section-label" style={{ marginBottom: 8 }}>
-            BYTE-LEVEL PROVENANCE — {result.provenances.length} source{result.provenances.length > 1 ? "s" : ""}
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {result.provenances.map((prov, i) => (
-              <ProvenanceChunk key={i} prov={prov} />
-            ))}
-          </div>
-        </div>
-      )}
-    </Card>
-  );
-}
-
 // ─── Main component ───────────────────────────────────────────
 
 export default function QueryPane({
@@ -519,20 +422,21 @@ export default function QueryPane({
   externalFill,
   activeDocument,
   onQueryComplete,
+  onResultsChange,
+  selectedResultId = null,
 }: {
   clinicianMode: boolean;
   externalFill?: string;
   activeDocument: ActiveDocumentContext | null;
   onQueryComplete?: (query: string, hitCount: number) => void;
+  onResultsChange?: (results: TrialResult[]) => void;
+  selectedResultId?: string | number | null;
 }) {
   const [query, setQuery] = useState("");
-  const [expandedResult, setExpanded] = useState<string | number | null>(null);
-  const [displayCount, setDisplayCount] = useState(3);
   const [showFilters, setShowFilters] = useState(false);
   const [activeFilters, setActiveFilters] = useState<{ phase: string[]; status: string[]; strategy: string[] }>({
     phase: [], status: [], strategy: [],
   });
-  const [highlightedNct, setHighlighted] = useState<string | null>(null);
   const [synthesisExpanded, setSynthesisExpanded] = useState(false);
   const [maximizedPane, setMaximizedPane] = useState<DetailPane | null>(null);
   const [collapsedPanes, setCollapsedPanes] = useState<Record<DetailPane, boolean>>({
@@ -581,9 +485,6 @@ export default function QueryPane({
     const q = query.trim();
     if (q.length < 3) return;
     lastRanQuery.current = q;
-    setExpanded(null);
-    setDisplayCount(3);
-    setHighlighted(null);
     apiRunQuery(q, { topK: 10, activeDocument });
   }
 
@@ -693,10 +594,17 @@ export default function QueryPane({
   }
 
   const results = filteredResults();
-  const visibleResults = results.slice(0, displayCount);
-  const hasMore = displayCount < results.length;
   const anyFilterActive = Object.values(activeFilters).some((a) => a.length > 0);
-  const selectedForProvenance = results.find((r) => r.id === expandedResult) ?? results[0];
+  const selectedForProvenance = results.find((result) => result.id === selectedResultId) ?? null;
+
+  useEffect(() => {
+    if (!onResultsChange) return;
+    if (queryState !== "results") {
+      onResultsChange([]);
+      return;
+    }
+    onResultsChange(filteredResults());
+  }, [onResultsChange, queryState, liveResults, activeFilters]);
   const canRunQuery = query.trim().length >= 3;
   const hasExecutedQuery = queryState !== "idle";
   const provenanceCollapsed = collapsedPanes.provenance && maximizedPane !== "provenance";
@@ -776,76 +684,7 @@ export default function QueryPane({
         />
       );
     }
-    return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-
-        {/* ── Meta row ─────────────────────────────────────────── */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: 2 }}>
-          <span style={{ fontFamily: "var(--text-mono)", fontSize: 10, color: "var(--text-dim)" }}>
-            {results.length} source{results.length !== 1 ? "s" : ""} · showing {Math.min(displayCount, results.length)}
-          </span>
-          {anyFilterActive && (
-            <Tag
-              minimal
-              intent={Intent.WARNING}
-              onRemove={() => setActiveFilters({ phase: [], status: [], strategy: [] })}
-            >
-              filters active
-            </Tag>
-          )}
-        </div>
-        {results.length === 0 && (
-          <Callout intent={Intent.PRIMARY} icon="diagram-tree">
-            Structured graph evidence was found. The clinical summary is grounded in those facts.
-          </Callout>
-        )}
-        {visibleResults.map((result, index) => (
-          <div
-            key={result.id}
-            className="result-card-enter"
-            style={{ animationDelay: `${index * 55}ms` }}
-          >
-            <ResultCard
-              result={result}
-              expanded={expandedResult === result.id}
-              highlighted={highlightedNct === result.nct}
-              clinicianMode={clinicianMode}
-              onToggle={() => {
-                const next = expandedResult === result.id ? null : result.id;
-                setExpanded(next);
-                if (next) setHighlighted(null);
-              }}
-            />
-            <Tag
-              minimal
-              intent={activeDocument ? Intent.PRIMARY : Intent.NONE}
-              icon={activeDocument ? "document" : "book"}
-              title={activeDocument
-                ? `Queries are limited to ${activeDocument.filename}`
-                : "No active upload; queries use the literature index"}
-              style={{
-                flexShrink: 0,
-                maxWidth: 220,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {activeDocument ? `Searching: ${activeDocument.filename}` : "Searching: literature"}
-            </Tag>
-          </div>
-        ))}
-        {hasMore && (
-          <Button
-            minimal fill
-            icon="plus"
-            text={`Load more · ${results.length - displayCount} remaining`}
-            onClick={() => setDisplayCount((c) => c + 5)}
-            style={{ fontFamily: "var(--text-mono)", fontSize: 11 }}
-          />
-        )}
-      </div>
-    );
+    return null;
   }
 
   function renderProvenancePanel() {
@@ -860,23 +699,16 @@ export default function QueryPane({
     }
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {expandedResult === null && (
-          <Callout intent={Intent.NONE} icon="info-sign">
-            <span style={{ fontSize: 12 }}>Expand a result card to load its full provenance here.</span>
-          </Callout>
-        )}
         <div>
           <div className="section-label" style={{ marginBottom: 4 }}>
             {selectedForProvenance.nct} — {selectedForProvenance.title}
           </div>
-          <div style={{ display: "flex", gap: 5, marginBottom: 10, flexWrap: "wrap" }}>
-            {selectedForProvenance.matchedCriteria.map((c) => (
-              <Tag key={c} minimal intent={Intent.PRIMARY} style={{ fontSize: 10 }}>{c}</Tag>
-            ))}
-          </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {selectedForProvenance.provenances.map((p, i) => (
-              <ProvenanceChunk key={i} prov={p} />
+            {selectedForProvenance.provenances.map((prov) => (
+              <ProvenanceChunk
+                key={`${selectedForProvenance.id}:${prov.page}:${prov.charRange}`}
+                prov={prov}
+              />
             ))}
           </div>
         </div>
@@ -1083,16 +915,18 @@ export default function QueryPane({
       >
 
         {/* Top: Results */}
-        <div
-          className={maximizedPane ? "query-pane-hidden" : undefined}
-          style={{ flex: hasExecutedQuery && !bothDetailPanesCollapsed ? splitPct : 1, overflow: "auto", padding: "10px 14px 14px", minHeight: 0 }}
-        >
-          {renderResultsPanel()}
-        </div>
+        {queryState !== "results" && (
+          <div
+            className={maximizedPane ? "query-pane-hidden" : undefined}
+            style={{ flex: 1, overflow: "auto", padding: "10px 14px 14px", minHeight: 0 }}
+          >
+            {renderResultsPanel()}
+          </div>
+        )}
 
         {hasExecutedQuery && (
           <>
-            {!bothDetailPanesCollapsed && (
+            {queryState !== "results" && !bothDetailPanesCollapsed && (
               <div className={`v-split-handle${maximizedPane ? " query-pane-hidden" : ""}`} onMouseDown={onVDragStart}>
                 <div className="v-split-line" />
                 <div className="v-split-grip">···</div>
@@ -1103,7 +937,7 @@ export default function QueryPane({
             <div
               className={detailRowClass}
               style={{
-                flex: maximizedPane ? 1 : bothDetailPanesCollapsed ? "0 0 auto" : 100 - splitPct,
+                flex: maximizedPane || queryState === "results" ? 1 : bothDetailPanesCollapsed ? "0 0 auto" : 100 - splitPct,
                 display: "flex",
                 overflow: "hidden",
                 minHeight: 0,

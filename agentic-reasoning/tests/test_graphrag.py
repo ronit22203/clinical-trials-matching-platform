@@ -14,6 +14,7 @@ from src.tools.graphrag import (
     GraphRAGTool,
     GraphRAGUnavailableError,
     _extract_keywords,
+    _select_graph_facts,
 )
 
 
@@ -97,6 +98,43 @@ class TestExtractKeywords:
         keywords = _extract_keywords("is it ok to use it")
         # All words <= 2 chars should be excluded
         assert all(len(k) > 2 for k in keywords)
+
+    def test_keeps_a1c_and_drops_duplicate_people(self):
+        keywords = _extract_keywords(
+            "What A1C goal does the booklet give for many people with diabetes, "
+            "and what blood pressure goal does it give for most people?"
+        )
+        assert keywords[0] == "A1C"
+        assert "diabetes" in keywords
+        assert "pressure" in keywords
+        assert "blood" in keywords
+        assert "people" not in keywords
+        assert "booklet" not in keywords
+
+
+class TestSelectGraphFacts:
+    def test_prefers_numeric_goals_over_heading_fragments(self):
+        records = [
+            {"head": "DIABETES", "relation": "TREATS", "tail": "LIFELONG"},
+            {"head": "DIABETES", "relation": "TREATS", "tail": "DIABETES ABCS"},
+            {"head": "DIABETES", "relation": "TREATS", "tail": "LIVE WITH DIABETES"},
+            {"head": "A1C", "relation": "MEASURED_BY", "tail": "7"},
+            {"head": "A1C", "relation": "MEASURED_BY", "tail": "YOUR"},
+            {"head": "BLOOD PRESSURE", "relation": "MEASURED_BY", "tail": "140/90"},
+            {"head": "HIGH BLOOD PRESSURE", "relation": "CAUSES", "tail": "STROKE"},
+        ]
+        facts = _select_graph_facts(
+            records,
+            ["A1C", "diabetes", "pressure", "booklet", "people"],
+            limit=4,
+        )
+        assert facts[0] in {
+            "A1C --[MEASURED_BY]--> 7",
+            "BLOOD PRESSURE --[MEASURED_BY]--> 140/90",
+        }
+        assert "A1C --[MEASURED_BY]--> 7" in facts
+        assert "BLOOD PRESSURE --[MEASURED_BY]--> 140/90" in facts
+        assert "DIABETES --[TREATS]--> LIFELONG" not in facts
 
 
 # ---------------------------------------------------------------------------
@@ -295,6 +333,7 @@ class TestGraphRAGToolExecute:
             ("source", "patient.pdf"),
         ]
         assert results[0]["collection"] == "patient_context"
+        assert results[0]["chunk_id"] == 4
 
     def test_patient_graph_search_filters_scope_and_source_slug(self):
         tool = self._make_tool(MULTI_TARGET_CONFIG)

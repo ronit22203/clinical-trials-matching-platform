@@ -22,6 +22,7 @@ _STOP_WORDS = {
     "to", "and", "or", "with", "by", "from", "tell", "me", "about", "list",
     "show", "find", "give", "search", "get", "how", "does", "do", "can",
     "will", "has", "have", "been", "be", "was", "were", "any", "all", "some",
+    "booklet", "people", "many", "most", "give", "goal", "your", "should",
 }
 _DOCUMENT_REFERENCE_RE = re.compile(r"\[([^\[\]\r\n]{1,255})\]")
 _DOCUMENT_REFERENCE_WORDS = {
@@ -48,10 +49,45 @@ class GraphRAGUnavailableError(RuntimeError):
 
 
 def _extract_keywords(query: str, max_keywords: int = 5) -> list[str]:
-    """Extract meaningful keywords, preferring the longest distinctive terms."""
+    """Extract meaningful keywords, keeping short clinical tokens such as A1C."""
     words = re.findall(r"\b[a-zA-Z][a-zA-Z0-9\-]+\b", query)
-    kept = [word for word in words if word.lower() not in _STOP_WORDS and len(word) > 2]
-    return sorted(kept, key=len, reverse=True)[:max_keywords]
+    kept: list[str] = []
+    seen: set[str] = set()
+    for word in words:
+        key = word.lower()
+        if key in _STOP_WORDS or len(word) <= 2 or key in seen:
+            continue
+        seen.add(key)
+        kept.append(word)
+    # A token like A1C is the question focus even though it is shorter than "diabetes".
+    specific = [word for word in kept if any(character.isdigit() for character in word)]
+    general = [word for word in kept if word not in specific]
+    general.sort(key=len, reverse=True)
+    return (specific + general)[:max_keywords]
+
+
+def _select_graph_facts(records: list[Any], keywords: list[str], limit: int) -> list[str]:
+    """Prefer edges that match a rare query token, then a numeric goal."""
+    rows: list[tuple[str, str, str, list[str]]] = []
+    for record in records:
+        head = str(record["head"])
+        tail = str(record["tail"])
+        relation = str(record["relation"])
+        blob = f"{head} {tail}".lower()
+        matched = [word for word in keywords if word.lower() in blob]
+        if matched:
+            rows.append((head, relation, tail, matched))
+    frequency: dict[str, int] = {}
+    for word in keywords:
+        key = word.lower()
+        frequency[key] = sum(1 for *_rest, matched in rows if key in [item.lower() for item in matched])
+    def rank(row: tuple[str, str, str, list[str]]) -> tuple[float, int, int]:
+        head, _relation, tail, matched = row
+        rarity = sum(1 / frequency[word.lower()] for word in matched)
+        numeric_goal = 1 if re.match(r"\d", head.strip()) or re.match(r"\d", tail.strip()) else 0
+        return (numeric_goal, rarity, len(matched))
+    rows.sort(key=rank, reverse=True)
+    return [f"{head} --[{relation}]--> {tail}" for head, relation, tail, _matched in rows[:limit]]
 
 
 def _looks_like_document_reference(value: str) -> bool:
@@ -245,12 +281,15 @@ class GraphRAGTool(BaseTool):
         results: list[dict] = []
         for hit in hits:
             payload = hit.payload or {}
+            chunk_id = payload.get("chunk_id")
+            if chunk_id is None:
+                chunk_id = payload.get("chunk_index")
             results.append(
                 {
                     "score": round(hit.score, 4),
                     "content": payload.get("content", ""),
                     "source": payload.get("source", ""),
-                    "chunk_id": payload.get("chunk_id"),
+                    "chunk_id": chunk_id,
                     "chunk_index": payload.get("chunk_index"),
                     "context": payload.get("context"),
                     "page_number": payload.get("page_number"),
@@ -282,18 +321,15 @@ class GraphRAGTool(BaseTool):
                       WHERE toLower(h.name) CONTAINS toLower(kw)
                          OR toLower(t.name) CONTAINS toLower(kw))
             WITH h, r, t,
-                 reduce(best = 0, kw IN $keywords |
-                   CASE
-                     WHEN size(kw) > best AND (
-                       toLower(h.name) CONTAINS toLower(kw)
-                       OR toLower(t.name) CONTAINS toLower(kw)
-                     ) THEN size(kw)
-                     ELSE best
-                   END
+                 [kw IN $keywords WHERE toLower(h.name) CONTAINS toLower(kw)
+                    OR toLower(t.name) CONTAINS toLower(kw)] AS matched
+            WITH h, r, t, matched,
+                 reduce(best = 0, kw IN matched |
+                   CASE WHEN size(kw) > best THEN size(kw) ELSE best END
                  ) AS rank
             RETURN h.name AS head, type(r) AS relation, t.name AS tail
-            ORDER BY rank DESC
-            LIMIT $limit
+            ORDER BY size(matched) DESC, rank ASC
+            LIMIT $candidate_limit
         """
         from ..monitoring.metrics import observe_neo4j_query, timed_seconds
 
@@ -304,7 +340,7 @@ class GraphRAGTool(BaseTool):
                     session.run(
                         cypher,
                         keywords=keywords,
-                        limit=limit,
+                        candidate_limit=max(limit, 200),
                         scope=target["scope"],
                         source=graph_source,
                     )
@@ -318,7 +354,7 @@ class GraphRAGTool(BaseTool):
             )
             return []
         observe_neo4j_query(timed_seconds() - neo4j_started)
-        return [f"{record['head']} --[{record['relation']}]--> {record['tail']}" for record in records]
+        return _select_graph_facts(records, keywords, limit)
 
     def _parse_request(
         self,
