@@ -821,7 +821,7 @@ agentic_reasoning:
     model: ${LLM_MODEL:-ollama/medgemma:4b}
     fallback_model: ${LLM_FALLBACK_MODEL:-ollama/medgemma:4b}
     health_check_timeout_seconds: 2
-    context_window_tokens: 4096
+    context_window_tokens: 8192
     prompt_safety_margin_tokens: 256
     system_prompt: >-
       You are a clinical research assistant with access to an internal knowledge base.
@@ -831,11 +831,14 @@ agentic_reasoning:
       - Answer ONLY from the [EVIDENCE] block provided in the user message.
       - If evidence is empty or found=false, respond exactly: "No evidence found for this query."
       - Do NOT use parametric memory or training knowledge when evidence is available.
-      - Cite document sources, chunk IDs, or trial IDs from vector_results when present.
-      - Structure your response: key findings → evidence gaps → clinical implications.
+      - Cite each fact with a complete tag [chunk_id=N] using the chunk_id from the evidence. Close every citation on the same line. Never end with an open bracket.
+      - When a page number is needed, cite booklet_page. Do not cite pdf_page.
+      - Answer every part of the question. If the question asks for groups, include every group. For a requested fact the evidence does not contain, write "Not in the booklet."
+      - Do not invent doses, frequencies, page numbers, or recommendations that the evidence does not state.
+      - Do not add clinical advice or implications that are not written in the evidence.
     model_params:
       temperature: 0.1
-      max_tokens: 1024
+      max_tokens: 2048
       top_p: 0.9
       frequency_penalty: 0.0
       presence_penalty: 0.0

@@ -22,7 +22,7 @@ from typing import Any, Literal
 
 import httpx
 from openai import APIError
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from .config import AgentConfig, load_config
 from .llm_factory import build_llm, check_llm_health
@@ -31,6 +31,17 @@ from .tools.graphrag import GraphRAGTool
 logger = logging.getLogger(__name__)
 
 _NO_EVIDENCE_RESPONSE = "No evidence found for this query."
+_CUT_CITATION_RE = re.compile(r"\[[^\]\n]*$")
+_CONTINUE_CITATION = (
+    "The answer was cut off inside a citation or before the question was finished. "
+    "Continue from the exact cutoff. Close any open citation as [chunk_id=N], "
+    "then finish every remaining part of the question from the evidence. "
+    "Do not repeat text that was already written."
+)
+# Cover and contents are file pages 1–2, so printed pages 1–16 are file pages 3–18.
+_BOOKLET_PAGE_OFFSETS = {
+    "niddk-4-steps-manage-your-diabetes": (3, 18, 2),
+}
 _THINK_BLOCK_RE = re.compile(r"^\s*<think>.*?</think>\s*", re.DOTALL)
 _THINK_START = "<think>"
 _THINK_END = "</think>"
@@ -128,12 +139,38 @@ def _estimate_message_tokens(system_content: str, user_content: str) -> int:
     )
 
 
+def booklet_page(source: str | None, pdf_page: int | None) -> int | None:
+    """Return the printed booklet page when this file has unnumbered front matter."""
+    if not source or not isinstance(pdf_page, int):
+        return None
+    stem = source.rsplit("/", 1)[-1].lower()
+    if stem.endswith(".pdf"):
+        stem = stem[:-4]
+    bounds = _BOOKLET_PAGE_OFFSETS.get(stem)
+    if bounds is None:
+        return None
+    first, last, offset = bounds
+    if first <= pdf_page <= last:
+        return pdf_page - offset
+    return None
+
+
+def _citation_was_cut(text: str) -> bool:
+    """True when the answer ends inside an unclosed bracket, such as '[chunk '."""
+    return _CUT_CITATION_RE.search(text.rstrip()) is not None
+
+
 def _vector_result_block(index: int, hit: dict[str, Any], content: str) -> str:
     source = hit.get("source", "unknown")
     score = hit.get("score", 0)
     chunk_id = hit.get("chunk_id", "unknown")
+    page = hit.get("page_number")
+    page_bits = f" pdf_page={page}" if isinstance(page, int) else ""
+    printed = booklet_page(str(source), page if isinstance(page, int) else None)
+    if printed is not None:
+        page_bits += f" booklet_page={printed}"
     return (
-        f"[{index}] source={source} chunk_id={chunk_id} score={score:.4f}\n"
+        f"[{index}] source={source} chunk_id={chunk_id}{page_bits} score={score:.4f}\n"
         f"{content}"
     )
 
@@ -450,6 +487,24 @@ class Agent:
             "no fallback model is configured."
         )
 
+    def _finish_cut_citation(self, llm: Any, messages: list[Any], text: str) -> str:
+        """Ask once more when the answer stops inside an unclosed citation."""
+        if not text or not _citation_was_cut(text):
+            return text
+        logger.warning("event=synthesis_citation_cut")
+        continuation = [
+            *messages,
+            AIMessage(content=text),
+            HumanMessage(content=_CONTINUE_CITATION),
+        ]
+        try:
+            response = llm.invoke(continuation)
+        except _PROVIDER_ERRORS:
+            logger.warning("event=synthesis_citation_continuation_failed")
+            return text + "\n\n[Answer cut off before the citation was closed.]"
+        extra = _strip_reasoning_block(str(response.content or "")).strip()
+        return text + extra if extra else text
+
     def synthesize(self, query: str, evidence: dict[str, Any]) -> SynthesisResult:
         """Produce a strictly evidence-grounded synthesis with explicit failover."""
         if not evidence.get("found", False):
@@ -511,7 +566,11 @@ class Agent:
                     f"Synthesis invocation failed for fallback {fallback_model}: "
                     f"{type(fallback_exc).__name__}: {fallback_exc}"
                 ) from fallback_exc
-            fallback_text = _strip_reasoning_block(str(response.content or "")).strip()
+            fallback_text = self._finish_cut_citation(
+                self.fallback_llm,
+                messages,
+                _strip_reasoning_block(str(response.content or "")).strip(),
+            )
             observe_llm_request(
                 model=fallback_model,
                 duration_seconds=timed_seconds() - fallback_started,
@@ -525,7 +584,11 @@ class Agent:
                 fallback_used=True,
             )
 
-        response_text = _strip_reasoning_block(str(response.content or "")).strip()
+        response_text = self._finish_cut_citation(
+            llm,
+            messages,
+            _strip_reasoning_block(str(response.content or "")).strip(),
+        )
         observe_llm_request(
             model=model,
             duration_seconds=timed_seconds() - started,
@@ -552,10 +615,31 @@ class Agent:
         completion_chars = 0
         started = timed_seconds()
         try:
+            parts: list[str] = []
             for token in _visible_stream_tokens(llm.stream(messages)):
                 emitted_token = True
                 completion_chars += len(token)
+                parts.append(token)
                 yield SynthesisStreamEvent(type="token", text=token)
+            if _citation_was_cut("".join(parts)):
+                logger.warning("event=synthesis_citation_cut model=%s", model)
+                continuation = [
+                    *messages,
+                    AIMessage(content="".join(parts)),
+                    HumanMessage(content=_CONTINUE_CITATION),
+                ]
+                try:
+                    for token in _visible_stream_tokens(llm.stream(continuation)):
+                        completion_chars += len(token)
+                        yield SynthesisStreamEvent(type="token", text=token)
+                except _PROVIDER_ERRORS:
+                    logger.warning(
+                        "event=synthesis_citation_continuation_failed model=%s",
+                        model,
+                    )
+                    note = "\n\n[Answer cut off before the citation was closed.]"
+                    completion_chars += len(note)
+                    yield SynthesisStreamEvent(type="token", text=note)
             observe_llm_request(
                 model=model,
                 duration_seconds=timed_seconds() - started,

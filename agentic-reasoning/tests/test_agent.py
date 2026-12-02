@@ -20,10 +20,12 @@ from src.agent import (
     Agent,
     LLMUnavailableError,
     SynthesisInputTooLargeError,
+    _citation_was_cut,
     _estimate_message_tokens,
     _format_evidence,
     _NO_EVIDENCE_RESPONSE,
     _strip_reasoning_block,
+    booklet_page,
 )
 from src.config import AgentConfig, GraphRAGConfig, ModelParams
 from src.llm_factory import LLMEndpoint, LLMHealth
@@ -216,6 +218,22 @@ class TestPhase2Synthesis:
 
         assert visible == "Grounded answer"
         assert "private reasoning" not in visible
+
+    def test_stream_continues_a_cut_citation(self):
+        agent = _make_agent(EVIDENCE_WITH_RESULTS)
+        agent.llm.stream.side_effect = [
+            iter([MagicMock(content="Each visit [chunk ")]),
+            iter([MagicMock(content="id=32].")]),
+        ]
+
+        prepared = agent.prepare_synthesis_stream("query", EVIDENCE_WITH_RESULTS)
+        visible = "".join(
+            event.text for event in prepared.events if event.type == "token"
+        )
+
+        assert visible == "Each visit [chunk id=32]."
+        assert agent.llm.stream.call_count == 2
+        assert not _citation_was_cut(visible)
 
     def test_non_streaming_synthesis_suppresses_reasoning_block(self):
         agent = _make_agent(EVIDENCE_WITH_RESULTS)
@@ -510,6 +528,31 @@ class TestFormatEvidence:
     def test_empty_evidence_returns_no_evidence_string(self):
         text = _format_evidence(EVIDENCE_NO_RESULTS)
         assert "No evidence" in text
+
+    def test_booklet_page_is_the_printed_page_not_the_file_page(self):
+        source = "NIDDK-4-Steps-Manage-Your-Diabetes.pdf"
+        assert booklet_page(source, 9) == 7
+        assert booklet_page(source, 16) == 14
+        assert booklet_page(source, 17) == 15
+        assert booklet_page(source, 1) is None
+        assert booklet_page("other.pdf", 16) is None
+        evidence = {
+            "found": True,
+            "vector_results": [
+                {
+                    "score": 0.8,
+                    "content": "Pneumonia shot",
+                    "source": source,
+                    "chunk_id": 40,
+                    "page_number": 16,
+                }
+            ],
+            "graph_facts": [],
+        }
+        text = _format_evidence(evidence)
+        assert "chunk_id=40" in text
+        assert "pdf_page=16" in text
+        assert "booklet_page=14" in text
 
     def test_strip_reasoning_block_preserves_plain_answer(self):
         assert _strip_reasoning_block("Grounded answer") == "Grounded answer"
