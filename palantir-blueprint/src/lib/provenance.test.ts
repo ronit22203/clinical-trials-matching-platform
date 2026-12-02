@@ -3,6 +3,7 @@ import { focusProvenanceGraph } from "./adapters";
 import {
   CHAR_OFFSET_LABEL,
   blockMatchesCitation,
+  bookletPage,
   displayCharRange,
 } from "./provenance";
 
@@ -20,6 +21,24 @@ describe("citation highlighting", () => {
     expect(blockMatchesCitation(part1Block, PART_1)).toBe(true);
     expect(blockMatchesCitation(combinationArm, PART_1)).toBe(false);
     expect(blockMatchesCitation("mg/kg", PART_1)).toBe(false);
+  });
+});
+
+describe("booklet pages", () => {
+  const source = "NIDDK-4-Steps-Manage-Your-Diabetes.pdf";
+
+  it("subtracts the cover and contents from the file page", () => {
+    expect(bookletPage(source, 9)).toBe(7);
+    expect(bookletPage(source, 16)).toBe(14);
+    expect(bookletPage(source, 17)).toBe(15);
+  });
+
+  it("leaves cover, contents, and back matter on the file page", () => {
+    expect(bookletPage(source, 1)).toBeNull();
+    expect(bookletPage(source, 2)).toBeNull();
+    expect(bookletPage(source, 19)).toBeNull();
+    expect(bookletPage(source, 20)).toBeNull();
+    expect(bookletPage("other.pdf", 16)).toBeNull();
   });
 });
 

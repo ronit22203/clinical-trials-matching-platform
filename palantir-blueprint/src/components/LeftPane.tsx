@@ -1,5 +1,6 @@
 import { Button, Divider, Tag } from "@blueprintjs/core";
 import type { TrialResult } from "../lib/adapters";
+import { bookletPage } from "../lib/provenance";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -102,7 +103,9 @@ export default function LeftPane({
           </div>
         ) : (
           chunks.map((chunk) => {
-            const page = chunk.provenances[0]?.page;
+            const provenance = chunk.provenances[0];
+            const pdfPage = provenance ? parseInt(provenance.page, 10) : NaN;
+            const page = bookletPage(provenance?.source ?? "", pdfPage) ?? (Number.isFinite(pdfPage) ? pdfPage : null);
             return (
               <button
                 key={chunk.id}

@@ -32,6 +32,18 @@ export function blockMatchesCitation(blockText: string, citation: string): boole
   return cited.includes(block);
 }
 
+/**
+ * Printed booklet page for a file page.
+ * The NIDDK booklet's cover and contents occupy file pages 1–2, so printed
+ * pages 1–16 are file pages 3–18. Other files keep the file page.
+ */
+export function bookletPage(source: string, pdfPage: number): number | null {
+  const stem = source.split("/").pop()?.replace(/\.pdf$/i, "").toLowerCase();
+  if (stem !== "niddk-4-steps-manage-your-diabetes") return null;
+  if (!Number.isInteger(pdfPage) || pdfPage < 3 || pdfPage > 18) return null;
+  return pdfPage - 2;
+}
+
 /** Body the offsets refer to, without the chunker's Context header. */
 export function citedBody(content: string): string {
   const match = /^Context:[^\n]*\n\n([\s\S]*)$/.exec(content);

@@ -16,7 +16,7 @@ import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import type { ProvenanceSource, TrialResult } from "../lib/adapters";
-import { CHAR_OFFSET_LABEL, blockMatchesCitation } from "../lib/provenance";
+import { CHAR_OFFSET_LABEL, blockMatchesCitation, bookletPage } from "../lib/provenance";
 import { parseSynthesis, type Inline } from "../lib/synthesisFormat";
 import { ApiError, fetchPdfObjectUrl, fetchSourcePageLayout } from "../lib/api";
 import type { SourcePageLayout } from "../lib/api";
@@ -282,6 +282,7 @@ function PdfViewer({ source, page, highlightText }: { source: string; page: numb
   }, []);
 
   const highlightBlocks = currentPage === page ? blocksForHighlight(layout, highlightText) : [];
+  const printedPage = bookletPage(source, currentPage);
 
   return (
     <div ref={containerRef} className="pdf-viewer-container">
@@ -327,6 +328,7 @@ function PdfViewer({ source, page, highlightText }: { source: string; page: numb
                 onClick={() => setPage((p) => p - 1)} />
               <span style={{ fontFamily: "var(--text-mono)", fontSize: 9, color: "var(--text-dim)" }}>
                 {currentPage} / {numPages}
+                {printedPage != null ? ` · booklet ${printedPage}` : ""}
               </span>
               <Button minimal small icon="chevron-right" disabled={currentPage >= numPages}
                 onClick={() => setPage((p) => p + 1)} />
@@ -359,11 +361,14 @@ function SkeletonCard() {
 
 function ProvenanceChunk({ prov }: { prov: ProvenanceSource }) {
   const [showPdf, setShowPdf] = useState(true);
+  const pdfPage = parseInt(prov.page, 10);
+  const printedPage = bookletPage(prov.source, pdfPage);
   const metaFields: [string, string][] = [
     ["SOURCE", prov.source],
     [CHAR_OFFSET_LABEL, prov.charRange],
-    ["PAGE", prov.page],
+    ["PAGE", printedPage ? String(printedPage) : prov.page],
   ];
+  if (printedPage) metaFields.push(["PDF PAGE", prov.page]);
   if (prov.documentSha256) metaFields.push(["SHA-256", prov.documentSha256]);
   if (prov.extractor) metaFields.push(["EXTRACTOR", prov.extractor]);
   const pageNum = parseInt(prov.page) || 1;
