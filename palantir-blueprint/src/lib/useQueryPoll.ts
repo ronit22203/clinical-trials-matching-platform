@@ -18,6 +18,7 @@ import {
   focusProvenanceGraph,
 } from "./adapters";
 import type { TrialResult, GraphNode, GraphEdge } from "./adapters";
+import { playSynthesisChime, primeSynthesisChime } from "./synthesisChime";
 
 export type QueryState = "idle" | "loading" | "results" | "error" | "empty";
 
@@ -157,6 +158,7 @@ export function useQueryPoll(): UseQueryPollResult {
       && !abort.signal.aborted
     );
 
+    primeSynthesisChime();
     setSynthesisLoading(true);
     setSynthesisError(null);
     setSynthesis("");
@@ -221,6 +223,7 @@ export function useQueryPoll(): UseQueryPollResult {
           retryable: true,
         });
       }
+      if (completed && isCurrent()) playSynthesisChime();
     } catch (error) {
       if (!isCurrent()) return;
       setSynthesisError(toApiError(error));
@@ -236,6 +239,7 @@ export function useQueryPoll(): UseQueryPollResult {
     synthesisAbortRef.current?.abort();
     const abort = new AbortController();
     queryAbortRef.current = abort;
+    primeSynthesisChime();
     const requestId = ++requestIdRef.current;
     synthesisAttemptRef.current += 1;
     synthesisRequestRef.current = null;
