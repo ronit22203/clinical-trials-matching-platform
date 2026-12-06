@@ -18,11 +18,11 @@ Pages are grouped by job. Guides are how you run the platform. Reference is how 
 |----------|-------------|
 | [Architecture](reference/architecture.md) | Module topology and data flow |
 | [Data Pipeline](reference/data-pipeline.md) | Ingestion stages from PDF to graph and vectors |
-| [Agent Framework](reference/agent-framework.md) | Reasoning runtime and tools |
+| [Agent Framework](reference/agent-framework.md) | Retrieve-then-answer runtime |
 | [Configuration](reference/configuration.md) | `config/app.yaml` field reference |
-| [API Reference](reference/api-reference.md) | FastAPI request and response shapes |
-| [Backend Endpoints](reference/backend-endpoints.md) | Query, retrieval, and ingestion endpoints, including SSE |
-| [UI Integration](reference/ui-integration.md) | Contracts for replacing UI mock data with live responses |
+| [API Reference](reference/api-reference.md) | Reasoning and ingestion HTTP shapes |
+| [Backend Endpoints](reference/backend-endpoints.md) | Route map for both APIs |
+| [UI Integration](reference/ui-integration.md) | How the Vite UI calls those routes |
 
 ## Operations
 

@@ -1,5 +1,7 @@
 # Design Document: Multi-Cloud GraphRAG
 
+> **Status:** earlier cloud design. The repository default is local disk, local Ollama, and the ingestion pipeline in `data-ingestion/`. The checked-in acquisition chain does not start with S3. Read `docs_v2/reference/architecture.md` for what runs now. This file keeps the spot-instance and circuit-breaker decisions from that earlier setup.
+
 > **Scope:** Architecture decisions, problem framing, and engineering trade-offs.  
 > For operational setup, see [INFRASTRUCTURE.md](INFRASTRUCTURE.md). For the ingestion pipeline, see [THE_INGESTION.md](THE_INGESTION.md).
 

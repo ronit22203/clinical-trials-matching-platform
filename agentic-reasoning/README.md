@@ -1,307 +1,76 @@
-# Clinical Agents
+# Clinical reasoning
 
-![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)
-![LangGraph](https://img.shields.io/badge/LangGraph-ReAct-1C3C3C?style=flat-square&logo=langchain&logoColor=white)
-![Ollama](https://img.shields.io/badge/Ollama-Local%20LLMs-000000?style=flat-square&logo=ollama&logoColor=white)
-![Qdrant](https://img.shields.io/badge/Qdrant-Vector%20DB-DC244C?style=flat-square&logo=qdrant&logoColor=white)
-![Neo4j](https://img.shields.io/badge/Neo4j-Graph%20DB-4581C3?style=flat-square&logo=neo4j&logoColor=white)
-![Pydantic](https://img.shields.io/badge/Pydantic-v2-E92063?style=flat-square&logo=pydantic&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)
+Python 3.12. Qdrant, Neo4j, Ollama, and Pydantic v2. Run every `make` command from the repository root.
 
-A configuration first platform for building production clinical research AI. Agent behavior, tool selection, model parameters, and execution strategy are defined entirely in YAML — *no source code changes required.*
+This module answers a question from evidence it retrieves first. `Agent` in `src/agent.py` always runs `GraphRAGTool`, then asks the configured model to write from those passages. If nothing relevant is found, the reply is `No evidence found for this query.` and the model is not called.
 
-> **Makefile topology changed:** run all `make` commands from the **repo root**. Use `make reasoning-*` targets such as `make reasoning-install` and `make reasoning-run-query QUERY="..."`.
+Configuration is the `agentic_reasoning` section of `../config/app.yaml`. There is one agent and one tool. Model, prompt, token budget, and retrieval settings change there.
 
----
-
-## Quick Start
-
-**System dependencies** (install before anything else):
-
-| Dependency | Purpose | Install |
-|---|---|---|
-| Python 3.12+ | Runtime | [python.org](https://www.python.org/downloads/) or `brew install python@3.12` |
-| Docker + Docker Compose | Qdrant and Neo4j infrastructure | [docker.com](https://www.docker.com/products/docker-desktop/) |
-| Ollama | Local LLM inference | [ollama.com](https://ollama.com) or `brew install ollama` |
-| Make | Task runner | pre-installed on macOS/Linux; `choco install make` on Windows |
+## Run
 
 ```bash
-# 1. Pull a local model
-ollama pull qwen3:1.7b
-
-# 2. Clone and install
-git clone https://github.com/your-org/clinical-agents.git
-cd clinical-agents
 make reasoning-install
-
-# 3. Configure environment
-cp .env.example .env   # add API keys if using external tools
-
-# 4. Run a query (no infrastructure required)
-make reasoning-run-query QUERY="Find Phase 3 clinical trials for lung cancer immunotherapy"
+make up
+make reasoning-download-models
+make reasoning-run-query QUERY="What is the starting treatment in this protocol?"
 ```
 
+`make reasoning-run` is the interactive CLI. `make reasoning-serve` is the HTTP API on port 8000. The default model is `ollama/medgemma:4b` unless `LLM_MODEL` is set to `ollama/…`, `lmstudio/…`, or `sglang/…`.
 
----
-
-## What Makes This Different
-
-Most AI agent frameworks require developers to write orchestration logic in Python. Clinical Agents inverts that relationship: **YAML is policy, Python is infrastructure.** The execution engine is stable; every behavioral decision lives in configuration files that can be reviewed, versioned, and changed by non engineers.
-
-The platform supports two execution styles from the same configuration:
-
-- **LangGraph ReAct** — synchronous, low latency, autonomous tool selection. The LLM decides which tools to call and in what order based on the query.
-- **Parallel fan-out** — concurrent tool execution via `asyncio.gather` / `run_parallel()` before synthesis. Useful when you want deterministic multi-tool prefetch instead of LLM-selected sequencing.
-
-> Both styles consume identical agent and tool YAML files. Switching between them is a runtime choice, not a configuration rewrite.
-
----
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                        YAML Configuration                        │
-│         config/app.yaml → agentic_reasoning.agents / agentic_reasoning.tools                       │
-└───────────────────────────────┬─────────────────────────────────┘
-                                │  Pydantic validation
-                                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                          Core Engine                             │
-│   ConfigLoader → ToolRegistry → SimpleAgent → ExecutionLogger   │
-└────────────┬───────────────────────────┬────────────────────────┘
-             │                           │
-             ▼                           ▼
-  ┌──────────────────┐        ┌──────────────────────────────┐
-  │  LangGraph ReAct │        │      Parallel Fan-Out         │
-  │  (interactive,   │        │  tool.cached_execute × N      │
-  │   low latency)   │        │  asyncio.to_thread + gather   │
-  │                  │        │  deterministic prefetch       │
-  │  Autonomous tool │        │  LLM synthesis on aggregated  │
-  │  selection via   │        │  tool results                 │
-  │  LLM reasoning   │        └──────────────────────────────┘
-  └──────────────────┘
-             │                           │
-             └─────────────┬─────────────┘
-                           ▼
-              ┌────────────────────────┐
-              │     Tool Registry      │
-              │  PubMed  │  openFDA    │
-              │  ClinTrials │ GraphRAG │
-              │  MCP Filesystem        │
-              └────────────────────────┘
-                           │
-                           ▼
-              ┌────────────────────────┐
-              │    ExecutionLogger     │
-              │  log/{id}.json         │
-              │  log/summary.jsonl     │
-              └────────────────────────┘
-```
-
-### Architectural Principles
-
-**Configuration-first.** Swapping models, enabling or disabling tools, adjusting temperature, or changing system prompts requires editing a YAML file — not deploying code. This separates the concerns of the engineering team (maintaining the engine) from those of clinical and product teams (defining agent behavior).
-
-**Single config, flexible execution.** The same agent YAML drives both the synchronous ReAct agent and the concurrent `run_parallel()` path. There is no separate orchestration definition language to learn.
-
-**Lazy loading and fault isolation.** Tools are loaded only when referenced by an agent config. A tool that fails to load (invalid YAML, missing dependency) does not prevent the remaining tools from loading. A single failing data source does not abort the entire query path.
-
-**Plugin tool architecture.** Every tool inherits from `BaseTool` and implements a single `execute()` method. The registry discovers and instantiates tools at runtime from YAML configuration. Adding a new data source — a custom EHR connector, an internal knowledge base, a proprietary API — requires creating one Python file and one YAML file. Nothing else changes.
-
-**GraphRAG knowledge elevation.** When an internal knowledge base (Qdrant vector search + Neo4j graph enrichment) is configured alongside external APIs, the synthesis prompt explicitly instructs the LLM to treat internal results as primary evidence. This prevents curated proprietary knowledge from being outweighed by public databases.
-
----
-
-## Tech Stack
-
-| Layer | Technology |
-|---|---|
-| Language | Python 3.12+ |
-| Agent framework | LangChain + LangGraph |
-| Vector database | Qdrant |
-| Graph database | Neo4j |
-| Embeddings | BAAI/bge-small-en-v1.5 (local), extensible |
-| LLMs | Ollama (local), LiteLLM (any provider) |
-| Configuration validation | Pydantic v2 + YAML |
-| MCP integration | Model Context Protocol (stdio/SSE) |
-| Infrastructure | Docker Compose (local), extensible to cloud |
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- Python 3.12+
-- Docker and Docker Compose
-- [Ollama](https://ollama.com) with a local model (e.g., `ollama pull qwen3:1.7b`)
-
-### Installation
+Direct module invocation, from this directory:
 
 ```bash
-git clone https://github.com/your-org/clinical-agents.git
-cd clinical-agents
-make reasoning-install
-cp .env.example .env   # add API keys
+.venv/bin/python -m src query "What is HbA1c in this document?"
+.venv/bin/python -m src query "..." --no-stream
+.venv/bin/python -m src interactive
 ```
 
-### Run interactively
-
-```bash
-make reasoning-run
-```
-
-### Run a single query
-
-```bash
-make reasoning-run-query QUERY="Find Phase 3 clinical trials for lung cancer immunotherapy"
-```
-
-### Run with parallel tool fan-out
-
-```bash
-python -m src.cli --parallel "Research Semaglutide: FDA adverse events, ongoing trials, and recent publications"
-```
-
----
-
-## Project Structure
+## What runs
 
 ```
-clinical-agents/
-├── configs/
-│   ├── agents/          # Agent YAML definitions (model, tools, system prompt)
-│   └── tools/           # Tool YAML definitions (module, class, config, auth)
-├── src/
-│   ├── agent.py         # SimpleAgent: LangGraph ReAct + direct LLM modes
-│   ├── cli.py           # Click CLI and parallel execution entry points
-│   ├── config_loader.py # Pydantic-validated YAML loader
-│   ├── logging_handler.py
-│   ├── tools/
-│   │   ├── base.py      # BaseTool abstract class (TTL cache, connection pool)
-│   │   ├── registry.py  # Dynamic tool loader
-│   │   └── implementations/
-│   │       ├── pubmed.py
-│   │       ├── openfda.py
-│   │       ├── clinicaltrials.py
-│   │       ├── graphrag_tools.py
-│   │       └── mcp_tool.py
-├── infra/               # Docker Compose (Qdrant, Neo4j)
-├── tests/
-├── docs/                # Component-level technical documentation
-└── Makefile
+config/app.yaml
+    agentic_reasoning.agent
+    agentic_reasoning.graphrag
+        |
+        v
+Agent
+  Phase 1  GraphRAGTool.cached_execute
+           Qdrant cosine search + Neo4j facts + reranker
+  Phase 2  llm_factory.build_llm
+           answer only from the evidence block
+        |
+        v
+CLI log/   or   FastAPI /api/match then /api/synthesis
 ```
 
----
+Literature and a patient upload are separate retrieval targets. They are not merged.
 
-## Configuration
+## Layout
 
-### Agent definition
-
-```yaml
-# config/app.yaml → agentic_reasoning.agents.assistant
-name: "Clinical Research Assistant"
-model: ollama/qwen3:1.7b
-system_prompt: |
-  You are a clinical research assistant. Answer with precision.
-  Cite sources. Flag uncertainty explicitly.
-model_params:
-  temperature: 0.1
-  max_tokens: 2048
-tools:
-  - name: pubmed_search
-  - name: fda_adverse_events
-  - name: clinical_trials
+```
+src/
+├── agent.py            # two-phase Agent
+├── cli.py              # query and interactive commands
+├── config.py           # Pydantic load of app.yaml
+├── llm_factory.py      # ollama / lmstudio / sglang
+├── server.py           # FastAPI
+├── auth.py
+├── logging_handler.py  # log/{id}.json and log/summary.jsonl
+└── tools/
+    ├── base.py         # BaseTool.cached_execute
+    └── graphrag.py     # the only tool
 ```
 
-### Tool definition
+## Docs
 
-```yaml
-# config/app.yaml → agentic_reasoning.tools.fda_adverse_events
-name: fda_adverse_events
-description: Query the FDA adverse event database by drug name.
-type: api
-module: src.tools.implementations.openfda
-class_name: OpenFDATool
-config:
-  base_url: "https://api.fda.gov"
-  limit: 5
-auth:
-  type: api_key
-  key: OPENFDA_API_KEY
-```
+| Page | Contents |
+|------|----------|
+| [architecture.md](docs/architecture.md) | How a query moves through the module |
+| [agent_system.md](docs/agent_system.md) | `Agent` methods and the token budget |
+| [config_system.md](docs/config_system.md) | YAML load and validation |
+| [tool_system.md](docs/tool_system.md) | `GraphRAGTool` |
+| [cli_interface.md](docs/cli_interface.md) | Click commands |
+| [logging_system.md](docs/logging_system.md) | Execution JSON |
+| [data_schemas.md](docs/data_schemas.md) | Pydantic models |
 
-No code changes are required to swap models, add tools, or change agent behavior. All configuration is validated against Pydantic schemas at load time; misconfigured YAML produces field-level error messages before any execution begins.
-
----
-
-## Built-in Data Sources
-
-| Tool | Source | Notes |
-|---|---|---|
-| `pubmed_search` | NCBI PubMed eUtils API | Accepts natural-language queries |
-| `fda_adverse_events` | openFDA drug/event API | Regex-based drug name extraction |
-| `clinical_trials` | ClinicalTrials.gov v2 API | Full-text search across study fields |
-| `graphrag_search` | Qdrant + Neo4j | Hybrid vector + knowledge graph retrieval |
-| `mcp_filesystem` | MCP filesystem server | File read/write via Model Context Protocol |
-
----
-
-## Execution Logging
-
-Every query — regardless of runtime path — produces a structured JSON log entry:
-
-```json
-{
-  "execution_id": "...",
-  "model": "ollama/qwen3:1.7b",
-  "latency_ms": 4210,
-  "tools_called": ["pubmed_search", "fda_adverse_events"],
-  "tokens_input": 312,
-  "tokens_output": 847,
-  "git_commit": "a3f91bc",
-  "router_intent": "langgraph"
-}
-```
-
-Logs are written to `log/{execution_id}.json` and appended to `log/summary.jsonl` for downstream analysis.
-
----
-
-## Documentation
-
-Detailed component documentation is in [`docs/`](docs/):
-
-| Document | Contents |
-|---|---|
-| [architecture.md](docs/architecture.md) | Full system architecture, data flows, design patterns |
-| [agent_system.md](docs/agent_system.md) | SimpleAgent, ExecutionMetrics, ReAct vs direct mode |
-| [tool_system.md](docs/tool_system.md) | BaseTool, ToolRegistry, built-in implementations |
-| [config_system.md](docs/config_system.md) | Agent and tool config schemas, validation |
-| [cli_interface.md](docs/cli_interface.md) | CLI flags, interactive mode, streaming |
-| [logging_system.md](docs/logging_system.md) | Log schema, audit trail, JSONL format |
-| [mcp_system.md](docs/mcp_system.md) | Model Context Protocol integration |
-
----
-
-## Execution Example
-
-Below is an example of a query execution:
-
-![Workflow Execution Example](docs/images/workflow_execution_example.png)
-
----
-
-## Query Results Example
-
-Below is an example of query results from the system:
-
-![Query Results Example](docs/images/query_results_example.png)
-
----
-
-## License
-
-MIT License — see [LICENSE](LICENSE) for details.
+The platform-level description is `docs_v2/reference/architecture.md` at the repo root.

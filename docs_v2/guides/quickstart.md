@@ -1,146 +1,86 @@
 # Quickstart
 
+Local run: download a couple of PDFs, ingest them, then ask a question against what was stored. The root [README](../../README.md) is the short version of this page.
+
 ## Prerequisites
 
-| Requirement | Minimum Version | Notes |
-|-------------|----------------|-------|
-| Docker Desktop | 4.x (Compose v2) | `docker compose version` must succeed |
-| Python | 3.11.14 (ingestion) / 3.12+ (reasoning, acquisition) | Use `pyenv` to manage versions |
-| LM Studio | 0.3+ | Provides local LLM inference on port 1234 |
-| Make | GNU Make | Pre-installed on macOS/Linux |
+| Requirement | Notes |
+|-------------|-------|
+| Docker Desktop with Compose v2 | Neo4j and Qdrant |
+| Python 3.12 | Reasoning and acquisition. Ingestion uses Python 3.11 via its Make target |
+| Node.js 20 | Blueprint UI |
+| [Ollama](https://ollama.com) | Default model `medgemma:4b` for graph extraction and answers |
+| GNU Make | Pre-installed on macOS and Linux |
 
----
+LM Studio on `http://localhost:1234/v1` can replace Ollama when `LLM_MODEL` is `lmstudio/<id>`.
 
-## Step 1 — Clone and configure
+## 1. Clone and install
 
 ```bash
 git clone https://github.com/ronit22203/clinical-trials-matching-platform
 cd clinical-trials-matching-platform
+make bootstrap
+ollama pull medgemma:4b
 ```
 
-Copy environment files:
+`make bootstrap` creates the Python environments and Node modules, and copies `.env.local.example` to `.env.local` when that file is missing. One `.env.local` at the repo root is enough. Set `NEO4J_PASSWORD` there before the first `make up` if you do not want the default `testpassword`.
 
-```bash
-cp data-ingestion/.env.example data-ingestion/.env
-cp agentic-reasoning/.env.example agentic-reasoning/.env
-```
-
-Edit each `.env` to match your environment. At minimum, set:
-
-```bash
-# All modules share these (via config/app.yaml env-var substitution)
-NEO4J_URI=bolt://localhost:7687
-NEO4J_USER=neo4j
-NEO4J_PASSWORD=testpassword
-QDRANT_URL=http://localhost:6333
-LM_STUDIO_BASE_URL=http://localhost:1234/v1
-```
-
----
-
-## Step 2 — Start infrastructure
+## 2. Start databases
 
 ```bash
 make up
-```
-
-This starts Neo4j and Qdrant via Docker Compose. Wait for all health checks to pass (~30 seconds).
-
-Verify:
-
-```bash
 make validate
 ```
 
-Expected output: all services `✓ reachable`.
+`make up` starts Neo4j and Qdrant with Docker, or with `shell/start_services.sh` when Docker is not running. Neo4j Browser is `http://localhost:7474`. Qdrant dashboard is `http://localhost:6333/dashboard`.
 
----
+An existing `data/neo4j` directory keeps the password it was created with. `NEO4J_AUTH` applies only on the first boot.
 
-## Step 3 — Install dependencies
-
-```bash
-make bootstrap
-```
-
-This creates per-module Python virtual environments and installs all dependencies. Node modules for `platform-ui` are also installed.
-
----
-
-## Step 4 — Load a model in LM Studio
-
-Launch LM Studio, download **Qwen3-8B** (Q5_K_S quantisation, ~5 GB), and start the local server on port `1234`.
-
-The model identifier in LM Studio must match `config/app.yaml`:
-
-```yaml
-agentic_reasoning:
-  defaults:
-    model: lmstudio/qwen3-8b
-```
-
-Verify inference is available:
+## 3. Fetch and ingest
 
 ```bash
-curl http://localhost:1234/v1/models
+make fetch MAX_PDFS=2
+make ingest N=2
 ```
 
----
-
-## Step 5 — Fetch and ingest documents
+Or put your own PDFs in `data/pdfs/` and run `make ingest`. Ingest runs OCR, conversion, cleaning, chunking, and Qdrant, then builds the Neo4j graph. Graph extraction calls Ollama at `localhost:11434`. If Ollama is down, the log says `kg_extractor_unavailable` and no relationships are written.
 
 ```bash
-make fetch SOURCE=medrxiv MAX_PDFS=3
-make ingest N=3
+make status
+make ingestion-neo4j-stats
 ```
 
-`make ingest` runs the full six-stage pipeline:
-
-1. OCR (Surya)
-2. Markdown conversion
-3. PII cleaning
-4. Chunking
-5. Qdrant vectorisation
-6. Neo4j KG extraction
-
-Monitor progress in the terminal. On an M4 MacBook, expect ~3–5 minutes per document for the full pipeline.
-
-Check results:
+## 4. Ask a question
 
 ```bash
-make status                    # shows container status and artifact counts
-make ingestion-neo4j-stats     # shows node and relationship counts in Neo4j
+make reasoning-run-query QUERY="What is the starting treatment in this protocol?"
 ```
 
----
+`make reasoning-run` opens the interactive CLI. `make dev` starts Ollama if needed, the reasoning API on `:8000`, the ingestion API on `:8002`, and the UI on `:5173`.
 
-## Step 6 — Run a query
+The model used for answers is `ollama/medgemma:4b` unless `LLM_MODEL` is set. The value needs a provider prefix: `ollama/`, `lmstudio/`, or `sglang/`.
+
+## 5. Sign in to the UI
 
 ```bash
-make reasoning-run-query QUERY="What biomarkers predict sepsis mortality?"
+make auth-setup PASSWORD=admin
 ```
 
-Or start the interactive CLI:
+Paste `AUTH_PASSWORD_HASH` and `AUTH_JWT_SECRET` into `.env.local`, then restart `make dev`. The username defaults to `admin`.
+
+## Common problems
+
+| What you see | What to do |
+|--------------|------------|
+| Port already in use | `lsof -i :7474`, `:6333`, `:8000`, `:8002`, `:5173`. `make dev-kill` clears 8000, 8002, and 5173 |
+| Neo4j authentication failed | Use the password already stored in `data/neo4j`, or stop Compose and remove `data/neo4j` before `make up`. `down -v` does not remove these bind mounts |
+| No model response | `ollama serve` and `ollama pull medgemma:4b` |
+| Empty knowledge graph | Graph extraction needs Ollama. Re-run `make ingestion-neo4j-build` after it is up |
+| Qdrant looks unhealthy locally | The local Compose healthcheck calls `curl`, which that image does not include. The API on `:6333` can still be fine |
+
+## Stop
 
 ```bash
-make reasoning-run
-```
-
----
-
-## Common issues
-
-| Symptom | Cause | Fix |
-|---------|-------|-----|
-| `make validate` fails on Neo4j | Password mismatch from previous install | `docker compose -f docker-compose.local.yml down -v && make up` |
-| `No chunks found` on ingest | `data/artifacts/chunk/` empty | Run `make fetch` first, or check that PDFs landed in `data/pdfs/` |
-| LM Studio 400 on KG extraction | `response_format` type mismatch | Ensure `config/app.yaml` knowledge_graph section does not set `response_format: {type: json_object}` |
-| Port conflict | Another process on 7474 / 6333 / 8000 | `lsof -i :<port>` to identify and stop the conflicting process |
-
----
-
-## Teardown
-
-```bash
-make down               # stop Docker services (preserve data volumes)
-make clean-hard         # wipe ALL state — artifacts, vectors, graph
+make down          # stop Neo4j and Qdrant, keep the data directories
+make dev-kill      # stop the API and UI processes
 ```

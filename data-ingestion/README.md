@@ -1,5 +1,11 @@
 # Medical Data Ingestion Pipeline
 
+OCR, cleaning, chunking, Qdrant, and Neo4j for this platform. Run it from the repository root with `make ingestion-install` and `make ingest`.
+
+Current stage outputs live under `data/artifacts/` (`extract`, `convert`, `clean`, `chunk`), not `data/ocr/` or `data/markdown/`. Graph extraction is a sixth stage and calls Ollama. The field-level description is `docs_v2/reference/data-pipeline.md`.
+
+The rest of this file is the earlier MARA write-up. Where it disagrees with `docs_v2/reference/data-pipeline.md` or `config/app.yaml`, those two win.
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.11.14](https://img.shields.io/badge/python-3.11.14-blue)](https://www.python.org/downloads/)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)

@@ -15,7 +15,7 @@ Local-first clinical research AI monorepo with four Python modules, a Vite UI, a
 
 End-to-end flow: `data-acquisition` fetches PDFs → `data-ingestion` processes them into Qdrant vectors + Neo4j graph → `agentic-reasoning` queries both → `simple-ui` / `palantir-blueprint` visualises results.
 
-Treat the root `Makefile`, `config/app.yaml`, `.github/workflows/ci.yml`, current source, and tests as authoritative. Some module READMEs and `docs_v2/` pages still describe removed module-local Makefiles, LangGraph/ReAct routing, a Next.js `platform-ui`, or a cloud-first default.
+Treat the root `Makefile`, `config/app.yaml`, `.github/workflows/ci.yml`, current source, and tests as authoritative. `docs_v2/reference/` and `docs_v2/guides/` describe that runtime. `docs_v2/sessions/` and `docs_v2/research/` are dated notes and are not the current contract.
 
 ---
 

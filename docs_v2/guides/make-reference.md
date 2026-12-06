@@ -1,176 +1,114 @@
 # Make Reference
 
-All make targets are defined in the repository root `Makefile`. Module-level tasks are namespaced (`reasoning-*`, `ingestion-*`, `acquisition-*`) to prevent collisions. Do not create or modify module-level Makefiles.
+Every target lives in the repository root `Makefile`. `make help` prints the live list. There are no module Makefiles.
 
----
+Names are grouped: `reasoning-*`, `ingestion-*`, `acquisition-*`, `blueprint-*`, `inference-*`.
 
-## Root Orchestration
+## Everyday targets
 
-| Target | Description |
-|--------|-------------|
-| `make help` | List all available targets |
-| `make status` | Show Docker container states and artifact counts |
-| `make metrics` | Dump every live metric to the CLI (services, Qdrant, Neo4j, inference, latest bench) |
-| `make validate` | Check `.env`, LM Studio, Qdrant, and Neo4j connectivity |
-| `make bootstrap` | Create Python venvs and install all module dependencies |
-| `make up` | Start shared Docker infrastructure (Neo4j, Qdrant) |
-| `make down` | Stop Docker services (data volumes are preserved) |
+| Target | What it does |
+|--------|----------------|
+| `make help` | List targets |
+| `make bootstrap` | Python and Node dependencies, and `.env.local` from the example |
+| `make up` / `make down` | Start or stop Neo4j and Qdrant |
+| `make status` | Containers and artifact counts |
+| `make metrics` | Services, Qdrant, Neo4j, inference, latest benchmark |
+| `make validate` | Check Ollama, Qdrant, and Neo4j |
+| `make dev` | Ollama if needed, reasoning `:8000`, ingestion `:8002`, UI `:5173` |
+| `make dev-kill` | Stop processes on `:8000`, `:8002`, and `:5173` |
+| `make auth-setup` | Print a bcrypt hash and JWT secret. `PASSWORD=admin` by default |
+| `make serve` | Reasoning CLI. This does not start the HTTP API or the UI |
 
----
+## Data
 
-## Platform Entry Points
+| Target | Parameters | What it does |
+|--------|------------|----------------|
+| `make fetch` | `MAX_PDFS=<n>` `SOURCE=<name>` | Download PDFs. Alias of `acquisition-fetch` |
+| `make ingest` | `N=<max-pdfs>` | Stages 1–5, then the knowledge graph |
+| `make acquisition-install` | — | Acquisition virtualenv |
+| `make acquisition-test` | — | Acquisition tests |
+| `make acquisition-source-search` | `SOURCE=<name> SEARCH_QUERY=...` | Search one fetcher |
+| `make acquisition-source-fetch` | `SOURCE=<name> RECORD_ID=... PDF_TYPE=paper\|supplementary` | Fetch one record |
+| `make acquisition-source-validate` | `SOURCE=<name>` | Check a fetcher |
 
-| Target | Description |
-|--------|-------------|
-| `make serve` | Start FastAPI API (port 8000) and Next.js UI (port 3000) together |
-| `make serve-api` | Alias for `reasoning-serve-api` |
-| `make serve-ui` | Alias for `ui-dev` |
+Source names in config include `medrxiv`, `biorxiv`, `pubmed`, and `clinicaltrials`.
 
----
+## Ingestion
 
-## Data Acquisition
+| Target | Parameters | What it does |
+|--------|------------|----------------|
+| `make ingestion-install` | — | Python 3.11 virtualenv and requirements |
+| `make ingestion-run` | `N=<max-pdfs> SKIP=<stage>` | Pipeline. `SKIP` is `ocr`, `convert`, `clean`, `chunk`, `vectorize`, or `graph` |
+| `make ingestion-api` | — | Ingestion HTTP API on `:8002` |
+| `make ingestion-inspect` | — | Summarise artifact directories |
+| `make ingestion-neo4j-build` | — | Extract triplets from existing chunks |
+| `make ingestion-neo4j-stats` | — | Node and relationship counts |
+| `make ingestion-neo4j-delete` | — | Delete graph data |
+| `make ingestion-list-documents` | — | Documents recorded in `data/determinism.db` |
+| `make ingestion-list-executions` | `DOC=<uuid>` | Runs of one document |
+| `make ingestion-test` | — | Ingestion pytest suite |
 
-| Target | Parameters | Description |
-|--------|------------|-------------|
-| `make fetch` | `SOURCE=<name> MAX_PDFS=<n>` | Fetch PDFs via `data-acquisition` |
-| `make acquisition-install` | — | Create acquisition venv and install package |
-| `make acquisition-fetch` | `SOURCE=<name> MAX_PDFS=<n>` | Fetch PDFs (direct target) |
-| `make acquisition-source-search` | `SOURCE=<name> SEARCH_QUERY=...` | Search a source fetcher |
-| `make acquisition-source-fetch` | `SOURCE=<name> RECORD_ID=... PDF_TYPE=paper\|supplementary` | Fetch a single record |
-| `make acquisition-source-validate` | `SOURCE=<name>` | Validate a source fetcher |
-| `make acquisition-test` | — | Run acquisition storage and unit tests |
+`ingestion-qdrant-up`, `ingestion-qdrant-down`, `ingestion-qdrant-logs`, `ingestion-qdrant-clear`, and `ingestion-qdrant-delete` operate on the ingestion Compose Qdrant. Day-to-day local Qdrant is `make up`.
 
-**Source names:** `medrxiv`, `biorxiv`, `pubmed`, `clinicaltrials`
+## Reasoning
 
----
+| Target | Parameters | What it does |
+|--------|------------|----------------|
+| `make reasoning-install` | — | Virtualenv and editable install |
+| `make reasoning-run` | — | Interactive CLI. Retrieval, then a streamed answer |
+| `make reasoning-run-query` | `QUERY="..."` | One question |
+| `make reasoning-serve` | — | HTTP API on `:8000` |
+| `make reasoning-test` | — | Reasoning pytest suite |
+| `make reasoning-download-models` | — | BGE embedder and reranker into `data/models` |
+| `make reasoning-graphrag-up` / `down` | — | Qdrant and Neo4j only |
+| `make reasoning-sglang-run` | — | CLI against `SGLANG_BASE_URL` |
+| `make reasoning-sglang-run-query` | `QUERY="..."` | One question against SGLang |
+| `make test-suite` | — | Root `tests/` suite |
 
-## Data Ingestion
+## UI and demo
 
-### Setup and pipeline
+| Target | What it does |
+|--------|----------------|
+| `make blueprint-install` | `npm install` in `palantir-blueprint` |
+| `make blueprint-dev` | Vite dev server on `:5173` |
+| `make blueprint-build` | `tsc` and production bundle in `palantir-blueprint/dist` |
+| `make blueprint-preview` | Build, then preview on `:4173` |
+| `make simple-ui-serve` | Legacy static UI on `:3000` |
+| `make demo-smoke-llm` | Probe the Token Factory model. Does not print the key |
+| `make demo-snapshot` | Tar Qdrant, Neo4j, and the BGE cache. Stop both databases first |
+| `make demo-up` / `make demo-down` | Hosted demo Compose stack |
+| `make demo` | Rebuild and restart the demo reasoning API and UI |
 
-| Target | Parameters | Description |
-|--------|------------|-------------|
-| `make ingest` | `N=<max-pdfs>` | Run full 6-stage pipeline then build knowledge graph |
-| `make ingestion-install` | — | Install ingestion dependencies |
-| `make ingestion-run` | `N=<max-pdfs> SKIP=<stage>` | Run pipeline, optionally skipping a stage |
+## Inference
 
-**SKIP values:** `ocr`, `convert`, `clean`, `chunk`, `vectorize`
-
-### Infrastructure
-
-| Target | Description |
-|--------|-------------|
-| `make ingestion-qdrant-up` | Start Qdrant (ingestion instance) |
-| `make ingestion-qdrant-down` | Stop Qdrant |
-| `make ingestion-qdrant-logs` | Stream Qdrant logs |
-
-### Knowledge graph
-
-| Target | Description |
-|--------|-------------|
-| `make ingestion-neo4j-build` | Run KG extraction on existing chunks (no re-OCR) |
-| `make ingestion-neo4j-stats` | Show node and relationship counts |
-| `make ingestion-neo4j-delete` | Delete all Neo4j knowledge graph data |
-
-### Inspection and audit
-
-| Target | Parameters | Description |
-|--------|------------|-------------|
-| `make ingestion-inspect` | — | Summary of all artifact directories |
-| `make ingestion-list-documents` | — | Registry of tracked documents |
-| `make ingestion-list-executions` | `DOC=<uuid>` | List pipeline executions for a document |
-| `make ingestion-compare-runs` | `DOC=<uuid> EXEC1=<uuid> EXEC2=<uuid>` | Diff two pipeline runs |
-
-### Tests
-
-| Target | Description |
-|--------|-------------|
-| `make ingestion-test` | Run full ingestion test suite |
-| `make ingestion-test-processors` | Run processor unit tests |
-| `make ingestion-test-embedder` | Run embedder tests |
-| `make ingestion-test-qdrant` | Run Qdrant integration tests |
-
----
-
-## Agentic Reasoning
-
-### Setup and runtime
-
-| Target | Parameters | Description |
-|--------|------------|-------------|
-| `make reasoning-install` | — | Create venv and install package |
-| `make reasoning-run` | `AGENT=<name>` | Interactive CLI (LangGraph) |
-| `make reasoning-run-query` | `QUERY="..."` | Single query (LangGraph) |
-| `make reasoning-serve-api` | — | Start FastAPI server on port 8000 |
-
-### SGLang variants
-
-| Target | Description |
-|--------|-------------|
-| `make reasoning-sglang-run` | Interactive CLI against SGLang backend |
-| `make reasoning-sglang-run-query` | Single query via SGLang |
-
-### Services
-
-| Target | Description |
-|--------|-------------|
-| `make reasoning-services-up` | Start all reasoning-local services |
-| `make reasoning-services-down` | Stop all reasoning-local services |
-| `make reasoning-graphrag-up` | Start only Qdrant and Neo4j (GraphRAG dependencies) |
-| `make reasoning-graphrag-down` | Stop GraphRAG backing services |
-
-### Tests and utilities
-
-| Target | Description |
-|--------|-------------|
-| `make reasoning-test` | Run pytest suite |
-| `make reasoning-download-models` | Download local models for reasoning |
-
----
-
-## Platform UI
-
-| Target | Description |
-|--------|-------------|
-| `make ui-install` | Install Node dependencies |
-| `make ui-dev` | Start dev server (port 3000, hot reload) |
-| `make ui-build` | Production build |
-| `make ui-start` | Build (if needed) and start in production mode |
-
----
-
-## Cleanup
-
-| Target | Description | Destructive? |
-|--------|-------------|-------------|
-| `make clean` | Remove ingestion caches and logs | No |
-| `make clean-all` | Remove all ingestion data outputs | Yes |
-| `make clean-artifacts` | Remove all generated repo-wide artifacts | Yes |
-| `make clean-ocr` | Remove OCR outputs only | Yes |
-| `make clean-md` | Remove Markdown and cleaned outputs | Yes |
-| `make clean-chunks` | Remove chunk outputs | Yes |
-| `make clean-vectors` | Delete the Qdrant collection | Yes |
-| `make clean-graph` | Delete all Neo4j graph data | Yes |
-| `make clean-hard` | Wipe ALL state — artifacts, vectors, graph | **Destructive** |
-
----
+`inference-install`, `inference-serve`, `inference-serve-fg`, `inference-stop`, `inference-status`, and `inference-benchmark` run the optional SGLang server in `core-llm-inference`. `inference-docker-*` builds and runs that image. `inference-ollama-install` and `inference-ollama-serve` install Ollama on a GPU host.
 
 ## Benchmarks
 
-| Target | Description |
-|--------|-------------|
-| `make benchmark-sepsis` | Run the Sepsis Falsification paper through the full pipeline and query the agent end-to-end |
+| Target | What it does |
+|--------|----------------|
+| `make benchmark-sepsis` | Ingest the sepsis paper and query it |
+| `make benchmark-retrieval` | Recall, precision, NDCG, MRR |
+| `make benchmark-extraction` | Entity and relation scores against Neo4j |
+| `make benchmark-inference` | Time to first token and throughput |
+| `make benchmark-reasoning` | Two-phase answers on the golden queries |
+| `make golden-answers` | Write reference answers with the benchmark model |
+| `make benchmark-answers` | Judge local answers against those references |
+| `make benchmark-all` | Full harness and report |
+| `make deterministic-run` | Wipe, ingest, graph, benchmark, one `manifest.json` |
 
----
+## Cleanup
 
-## Adding a Target
+| Target | Effect |
+|--------|--------|
+| `make clean` | Ingestion caches and logs |
+| `make clean-all` | Ingestion outputs and caches |
+| `make clean-artifacts` | Generated artifacts across the repo |
+| `make clean-ocr` / `clean-md` / `clean-chunks` | One artifact stage |
+| `make clean-vectors` | Delete the Qdrant collection named in config |
+| `make clean-graph` | Delete Neo4j graph data |
+| `make clean-hard` | Artifacts, vectors, and graph |
+| `make reasoning-clean` | Reasoning caches and `log/` |
+| `make blueprint-clean` | `node_modules` and `dist` |
 
-All targets live in the root `Makefile`. Follow this pattern:
-
-```makefile
-my-target: ## One-line description shown in make help
-	@echo "Running my-target"
-	cd my-module && $(MAKE) internal-target
-```
-
-The `## comment` is required — `make help` parses it to build the help table.
+`make help` parses the `##` comment on each target. Add new targets in the root Makefile with that comment.

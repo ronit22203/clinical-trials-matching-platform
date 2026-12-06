@@ -44,8 +44,8 @@ Uses `dorny/paths-filter` to check the PR's diff and answer: did anything under
 under `palantir-blueprint/` change? This produces true/false flags the other jobs
 read to decide whether they need to run at all.
 
-**Why this exists:** this is a monorepo with a Python backend and a separate
-Next.js frontend. Running the full Python test suite on a PR that only touched the
+**Why this exists:** this is a monorepo with Python modules and a Vite frontend.
+Running the full Python test suite on a PR that only touched the
 UI would be slow and pointless — path filtering keeps CI fast by only running what's
 relevant to the actual change.
 

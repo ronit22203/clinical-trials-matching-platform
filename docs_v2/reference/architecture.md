@@ -2,156 +2,69 @@
 
 ## Overview
 
-The Clinical Trials Matching Platform is a local-first, open-source system for clinical research intelligence. It ingests medical preprints and clinical documents, builds a hybrid knowledge graph and vector index over them, then exposes an agentic query interface for clinicians and researchers.
+The Clinical Trials Matching Platform reads a medical PDF, stores it as vectors and a knowledge graph, then answers questions from that stored evidence. Retrieval always runs before the language model. If retrieval finds nothing, the model is not called.
 
-No patient data leaves the host. All inference runs locally via LM Studio or Ollama. All persistence is Docker-managed on the local filesystem.
+Local development keeps Neo4j, Qdrant, and the default synthesis model on the same machine. The public demo freezes one already-ingested corpus and sends synthesis to an OpenAI-compatible API. Secrets stay in `.env.local`. Non-secret policy stays in `config/app.yaml`.
 
----
-
-## Module Topology
+## Module topology
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                        data-acquisition                             │
-│  medRxiv · bioRxiv · PubMed · ClinicalTrials.gov                   │
-│  PDF fetcher with multi-cloud fallback (S3 → Azure → local)        │
-└────────────────────────┬────────────────────────────────────────────┘
-                         │ raw PDFs → data/pdfs/
-                         ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                        data-ingestion                               │
-│  Stage 1: OCR          (Surya, MPS/CPU)                            │
-│  Stage 2: Conversion   (raw text → Markdown)                       │
-│  Stage 3: Cleaning     (PII redaction, table linearisation)        │
-│  Stage 4: Chunking     (token-aware, header-respecting)            │
-│  Stage 5: Vectorisation (BGE-small-en-v1.5 → Qdrant)              │
-│  Stage 6: KG Extraction (local LLM → Neo4j triplets)              │
-└────────────┬────────────────────────────┬───────────────────────────┘
-             │ Qdrant vectors             │ Neo4j triplets
-             ▼                            ▼
-┌────────────────────────────────────────────────────────────────────┐
-│                      agentic-reasoning                             │
-│  Runtime: LangGraph ReAct     (low-latency, interactive)          │
-│  Tools: GraphRAG · PubMed · ClinicalTrials · FDA · Filesystem     │
-│  API: FastAPI  /api/query  /api/health                            │
-└────────────────────────────┬───────────────────────────────────────┘
-                             │ JSON response
-                             ▼
-┌────────────────────────────────────────────────────────────────────┐
-│                        platform-ui                                 │
-│  Next.js 16 App Router · TypeScript                               │
-│  Case view · Evidence panel · Reasoning trace · Audit trail       │
-└────────────────────────────────────────────────────────────────────┘
+data-acquisition
+  medRxiv, bioRxiv, PubMed, ClinicalTrials.gov
+  PDFs land in data/pdfs/  (local disk by default)
+        |
+        v
+data-ingestion
+  1 OCR (Surya)            -> data/artifacts/extract/
+  2 Markdown conversion    -> data/artifacts/convert/
+  3 Cleaning and PII       -> data/artifacts/clean/
+  4 Chunking               -> data/artifacts/chunk/
+  5 Embeddings             -> Qdrant
+  6 Triplet extraction     -> Neo4j
+        |
+        v
+agentic-reasoning
+  Phase 1: GraphRAG search (Qdrant + Neo4j), always
+  Phase 2: LLM writes only from those passages
+  FastAPI on :8000
+        |
+        v
+palantir-blueprint
+  Vite + React on :5173
+  Login, evidence, synthesis stream, ingestion progress
 ```
 
----
+`core-llm-inference` is an optional local SGLang server. The default model is Ollama `medgemma:4b`. `simple-ui/` is a legacy static page and is not the current interface.
 
-## Data Flow (End-to-End)
+## Data flow
 
-1. **Acquisition** — Fetches PDFs from public repositories. Provider chain: S3 (priority 1) → Azure Blob (priority 2) → local disk (fallback). Multi-source search runs concurrently.
+1. **Acquisition.** `make fetch` downloads PDFs. The checked-in storage chain is local disk at priority 1. S3 and Azure definitions remain in config for an explicitly configured cloud chain.
 
-2. **Ingestion** — Five deterministic stages transform raw PDFs into queryable structures:
-   - `OCR` produces per-page text with layout coordinates
-   - `Conversion` reconstructs document structure as Markdown
-   - `Cleaning` applies PII redaction (Presidio) and normalises formatting
-   - `Chunking` splits documents into 500-token chunks with 50-token overlap, respecting section headers as natural boundaries
-   - `Vectorisation` embeds each chunk with BGE-small-en-v1.5 and upserts into Qdrant
+2. **Ingestion.** `make ingest` runs OCR through vectorisation, then builds the graph. Each stage writes a file under `data/artifacts/` so a bad later stage can be checked against the earlier file. Chunk IDs in Qdrant are deterministic, so a retry updates the same points.
 
-3. **KG Extraction** — A local instruction-following LLM (Qwen3-8B via LM Studio) extracts `(head, relation, tail)` medical triplets from each chunk and writes them to Neo4j as typed relationships.
+3. **Retrieval.** `GraphRAGTool` searches one target at a time: `literature` or `patient_context`. Patient search requires an exact document filter. Literature search rejects a patient source. Vector hits are reranked, then graph facts from Neo4j are attached. Hits below `min_relevance_score` are dropped.
 
-4. **Retrieval** — `HybridRetriever` executes a Qdrant vector search and a Neo4j graph traversal concurrently, then merges and re-ranks results. Used by the `graphrag` tool inside the agent.
+4. **Synthesis.** `Agent` sends the question plus a token-bounded evidence block to the model. The system prompt requires answers from that block, with `[chunk_id=N]` citations. An empty retrieval returns `No evidence found for this query.` and skips the model. If the primary model is down, the configured fallback is tried before any visible output.
 
-5. **Reasoning** — The agent receives a natural language query, selects tools (GraphRAG, PubMed, ClinicalTrials.gov, FDA, Filesystem), executes them in parallel via `asyncio.gather` / `run_parallel()`, and synthesises a structured response.
+5. **Presentation.** The UI calls `POST /api/match`, then `POST /api/synthesis/stream` with the returned `evidenceId`. Vite proxies `/api/ingest*` to the ingestion API on `:8002` and other `/api*` routes to reasoning on `:8000`.
 
-6. **Presentation** — The Next.js UI submits queries to the FastAPI server, receives a `QueryResponse` (synthesis + execution log + tool results), and renders evidence, reasoning trace, and execution metadata.
+## Services
 
----
+| Service | How it runs | Port | Role |
+|---------|-------------|------|------|
+| Neo4j | Docker Compose, or native binaries | 7474, 7687 | Knowledge graph |
+| Qdrant | Docker Compose, or native binaries | 6333 | Vector index, collection `medical_papers` |
+| Reasoning API | `make reasoning-serve` or `make dev` | 8000 | Retrieval and synthesis |
+| Ingestion API | `make dev` | 8002 | Upload a PDF and stream pipeline progress |
+| Blueprint UI | `make blueprint-dev` or `make dev` | 5173 | Current interface |
+| Ollama | Host process | 11434 | Default local synthesis and graph extraction |
 
-## Infrastructure Services
+## Configuration
 
-| Service | Image | Port | Role |
-|---------|-------|------|------|
-| Neo4j | `neo4j:5` | `7474` (HTTP), `7687` (Bolt) | Knowledge graph storage |
-| Qdrant | `qdrant/qdrant:latest` | `6333` (HTTP), `6334` (gRPC) | Vector store |
-| LM Studio | host process | `1234` | Local LLM inference server |
+`config/app.yaml` is the non-secret source of truth. `agentic-reasoning` loads its section through Pydantic. Acquisition and ingestion load their sections as dictionaries. `${VAR}` and `${VAR:-default}` expand from the environment after `.env.local` is read. A variable already set in the environment is not overwritten.
 
-All services except LM Studio are Docker-managed. Configuration is in `docker-compose.local.yml`.
+The reasoning model must include a provider prefix: `ollama/`, `lmstudio/`, or `sglang/`. Unset `LLM_MODEL` keeps `ollama/medgemma:4b`.
 
----
+## What this system does not do
 
-## Configuration Architecture
-
-All runtime behaviour is defined in `config/app.yaml`. Source code is infrastructure; YAML is policy.
-
-```
-config/
-└── app.yaml          # single non-secret source of truth
-    ├── services       # Neo4j and Qdrant connection settings (env-var references)
-    ├── data_ingestion # pipeline stages, PII rules, chunking params, embedding model
-    ├── data_acquisition # sources, storage providers, retry settings
-    └── agentic_reasoning
-        ├── agents     # named agent configs (model, system prompt, tools)
-        └── tools      # tool registry (module, class, API config, auth)
-```
-
-Pydantic v2 validates all YAML fields at load time. A misconfigured file produces field-level errors before any execution begins.
-
-Secrets are never stored in YAML. All sensitive values are environment variable references (`${VAR}`) resolved at runtime.
-
----
-
-## Execution Runtime
-
-The same agent configuration and tool registry drive a LangGraph ReAct runtime with concurrent tool execution via `asyncio.gather` and `run_parallel()`.
-
-### LangGraph ReAct
-
-- Invoked via `make reasoning-run-query` or `POST /api/query` with `mode: langgraph`
-- LLM autonomously selects and calls tools via `create_react_agent`
-- Tool calls execute concurrently via `asyncio.gather`
-- Suitable for low-latency interactive queries
-
----
-
-## Tool Plugin System
-
-Adding a tool requires exactly two artefacts:
-
-1. **Implementation** — `agentic-reasoning/src/tools/implementations/<tool>.py`
-   Subclass `BaseTool`, implement `execute(self, input: Any) -> Any`.
-
-2. **Registration** — `config/app.yaml` under `agentic_reasoning.tools`
-   ```yaml
-   my_tool:
-     module: src.tools.implementations.my_tool
-     class_name: MyTool
-     config: { ... }
-     auth: { type: api_key, key: MY_API_KEY_ENV_VAR }
-     enabled: true
-   ```
-
-`ToolRegistry` loads definitions at startup. A tool that fails to import or initialise does not prevent others from loading (fault-isolated).
-
-`BaseTool` provides a `TTLCache` via `cached_execute()`. Prefer this over `execute()` for repeated identical queries.
-
----
-
-## GraphRAG Retrieval
-
-`HybridRetriever` combines two retrieval signals:
-
-| Signal | Mechanism | Weight |
-|--------|-----------|--------|
-| Semantic similarity | Qdrant cosine search over BGE-small-en-v1.5 embeddings | Primary |
-| Graph proximity | Neo4j depth-2 traversal from seed entities | Secondary |
-
-Results are merged, deduplicated, and returned as ranked context chunks. The `graphrag` tool wraps this retriever. The agent synthesis prompt explicitly weights internal knowledge-base results as primary evidence over public API results.
-
----
-
-## Security Posture
-
-- **No external inference calls**: all LLM inference is local (LM Studio / Ollama)
-- **PII redaction at ingestion time**: `EMAIL_ADDRESS`, `SG_NRIC` entities are replaced before any chunk is stored or embedded
-- **No hardcoded credentials**: all secrets are environment variables, never committed to source
-- **Audit trail**: FastAPI logs every query with a UUID execution ID and records tool metadata in JSON execution logs
+The model does not choose tools. PubMed, openFDA, ClinicalTrials.gov, and a filesystem MCP tool are not part of the running agent. There is one tool, GraphRAG, and it always runs first. There is no Next.js app and no `POST /api/query` endpoint.

@@ -1,9 +1,12 @@
 # Data Acquisition
 
-> **Makefile topology changed:** run all `make` commands from the **repo root**. Use `make acquisition-install`, `make acquisition-test`, and `make fetch SOURCE=<name> MAX_PDFS=<n>`.
+This module downloads PDFs into `data/pdfs/`. In this repository it is the fetch step only. Ingestion lives in `data-ingestion/`. Reasoning lives in `agentic-reasoning/`.
 
-### Medical PDF Ingestion → RAG Pipeline
-> Fetch from 4 research sources, process through a 5-stage ingestion pipeline, query with hybrid vector + graph retrieval, across multiple clouds with automatic failover.
+Run commands from the repository root: `make acquisition-install`, `make fetch MAX_PDFS=2`, `make acquisition-test`.
+
+The checked-in storage chain is local disk (`data_acquisition.storage.providers.chain` is `local` at priority 1). S3 and Azure code remains for a chain you configure yourself. OCR does not run here. Surya runs in `data-ingestion`.
+
+The sections below describe an earlier multi-cloud layout, including paths such as `src/ingestion-graphrag/` and a spot-GPU OCR tier. Those paths are not the layout of this repo. Use `docs_v2/reference/architecture.md` for the current system.
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![AWS](https://img.shields.io/badge/AWS-S3%20%7C%20EC2-orange)](https://aws.amazon.com/s3/)

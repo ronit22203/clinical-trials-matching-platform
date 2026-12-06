@@ -2,7 +2,7 @@
 
 All platform behaviour is controlled by `config/app.yaml`. This file is the single non-secret source of truth. Secrets are never stored here — all sensitive values are environment variable references in the form `${VAR_NAME}`, resolved at runtime.
 
-Pydantic v2 validates every field at load time. A misconfigured file produces a field-level error with the exact key path before any service starts.
+`agentic-reasoning` validates its section with Pydantic v2 at load time. A bad model id or an impossible token budget fails before a query runs. Acquisition and ingestion read their sections as dictionaries.
 
 ---
 
@@ -118,16 +118,19 @@ data_ingestion:
 ```yaml
   knowledge_graph:
     enabled: true
-    model: qwen3-8b                          # LM Studio model identifier (case-sensitive)
-    chat_url: ${LM_STUDIO_BASE_URL}/chat/completions
+    model: medgemma:4b
+    chat_url: ${OLLAMA_BASE_URL}/v1/chat/completions
+    fallback_model: medgemma:4b
+    fallback_chat_url: ${LM_STUDIO_BASE_URL}/chat/completions
+    health_timeout_seconds: 2
     max_retries: 2
     timeout_seconds: 180
-    max_tokens: 768
+    max_tokens: 1024
     max_text_chars: 1500                     # chunk text is truncated to this length before prompting
     min_chunk_chars: 50                      # chunks shorter than this are skipped
 ```
 
-**Model identifier:** Must exactly match the model name as shown in LM Studio's model list. The string is case-sensitive. Example: `qwen3-8b`, not `Qwen3-8B` or `qwen3:8b`.
+Graph extraction calls Ollama first. The fallback URL is LM Studio. The model name is the Ollama tag (`medgemma:4b`), not a Hugging Face id.
 
 ### Retrieval
 
@@ -188,115 +191,81 @@ Each source entry under `data_acquisition.sources` controls a fetcher:
 
 ### Storage providers
 
+The checked-in chain is local disk only:
+
 ```yaml
   storage:
     providers:
-      - name: s3
-        priority: 1
-        bucket: ${S3_BUCKET}
-        region: ${AWS_REGION}
-        retry:
-          max_attempts: 3
-          backoff_seconds: 2
-      - name: azure
-        priority: 2
-        container: ${AZURE_CONTAINER}
-        retry:
-          max_attempts: 3
-          backoff_seconds: 2
-      - name: local
-        priority: 99
-        base_path: ../../data/pdfs
+      chain:
+        - provider: local
+          priority: 1
+          default: true
 ```
 
-The `MultiCloudStorageManager` attempts providers in ascending priority order. A provider that accumulates consecutive failures is skipped until it recovers.
+`defaults.storage_mode` is `local`. AWS and Azure provider blocks remain in `config/app.yaml` for an explicitly configured chain. `MultiCloudStorageManager` walks `providers.chain` by priority, retries, and skips a provider after consecutive failures. The CLI defaults to `--storage-mode local`.
 
 ---
 
 ## Agentic Reasoning
 
-### Defaults
+There is one agent and one tool. `agentic-reasoning/src/config.py` validates this section with Pydantic.
 
 ```yaml
 agentic_reasoning:
-  defaults:
-    default_agent: local_assistant
-    model: lmstudio/qwen3-8b
-    embed_model: text-embedding-nomic-embed-text-v1.5
-    max_tokens: 4096
-    temperature: 0.1
-    tools_enabled:
-      - graphrag
-      - mcp_filesystem
+  agent:
+    model: ${LLM_MODEL:-ollama/medgemma:4b}
+    fallback_model: ${LLM_FALLBACK_MODEL:-ollama/medgemma:4b}
+    health_check_timeout_seconds: 2
+    context_window_tokens: 8192
+    prompt_safety_margin_tokens: 256
+    system_prompt: >-
+      Answer ONLY from the [EVIDENCE] block provided in the user message.
+    model_params:
+      temperature: 0.1
+      max_tokens: 2048
+      top_p: 0.9
+      frequency_penalty: 0.0
+      presence_penalty: 0.0
+  graphrag:
+    config:
+      qdrant_url: ${QDRANT_URL}
+      collection: medical_papers
+      embedding_model: BAAI/bge-small-en-v1.5
+      neo4j_uri: ${NEO4J_URI}
+      neo4j_username: ${NEO4J_USER}
+      neo4j_password: ${NEO4J_PASSWORD}
+      scope: literature
+      min_relevance_score: 0.35
+      reranker_model: BAAI/bge-reranker-base
 ```
 
-### Agent definitions
+`model` must be `provider/model-name`: `ollama/`, `lmstudio/`, or `sglang/`. A bare Hugging Face id fails validation. `model_params.max_tokens` plus `prompt_safety_margin_tokens` must be smaller than `context_window_tokens`.
 
-Each entry under `agentic_reasoning.agents` is a named agent:
-
-```yaml
-  agents:
-    <agent_key>:
-      name: Human-readable name
-      model: lmstudio/<model-id>        # or sglang/<org/model>
-      system_prompt: |
-        ...
-      model_params:
-        temperature: 0.1
-        max_tokens: 4096
-        top_p: 0.9
-        frequency_penalty: 0.0
-        presence_penalty: 0.0
-      tools:
-        - name: graphrag
-        - name: pubmed_search
-```
-
-**Do not add `response_format` to `model_params`.** LM Studio only accepts `json_schema` or `text`. The agent does not require structured output — it uses tool-calling messages, not JSON mode.
-
-### Tool definitions
-
-Each entry under `agentic_reasoning.tools` registers a tool:
-
-```yaml
-  tools:
-    <tool_key>:
-      name: tool_key
-      description: Single sentence used verbatim as the tool description in the LLM prompt.
-      type: api
-      module: src.tools.implementations.<module>
-      class_name: <ClassName>
-      config:
-        base_url: https://api.example.com
-        timeout: 10
-        limit: 5
-      auth:
-        type: api_key           # api_key | none | oauth
-        key: ENV_VAR_NAME       # environment variable holding the key — not the key itself
-      rate_limit:
-        calls_per_minute: 100
-      enabled: true             # set false to disable without removing the entry
-```
+Retrieval always runs. The YAML does not list optional tools, and there is no `agentic_reasoning.agents` or `agentic_reasoning.tools` map.
 
 ---
 
 ## Environment Variables
 
-All environment variables are referenced in `config/app.yaml` via `${VAR_NAME}` syntax. Set them in the appropriate `.env` file for each module.
+All environment variables are referenced in `config/app.yaml` via `${VAR_NAME}` or `${VAR:-default}`. Set them in the repo-root `.env.local`.
 
 | Variable | Required by | Description |
 |----------|-------------|-------------|
 | `NEO4J_URI` | ingestion, reasoning | Bolt connection string, e.g. `bolt://localhost:7687` |
 | `NEO4J_USER` | ingestion, reasoning | Neo4j username |
-| `NEO4J_PASSWORD` | ingestion | Neo4j password |
+| `NEO4J_PASSWORD` | ingestion, reasoning | Neo4j password. A new local volume uses this on first boot |
 | `QDRANT_URL` | ingestion, reasoning | Qdrant HTTP URL, e.g. `http://localhost:6333` |
-| `LM_STUDIO_BASE_URL` | ingestion (KG), reasoning | LM Studio OpenAI-compatible base URL, e.g. `http://localhost:1234/v1` |
-| `AWS_ACCESS_KEY_ID` | acquisition | S3 access key (optional — enables S3 storage provider) |
-| `AWS_SECRET_ACCESS_KEY` | acquisition | S3 secret key (optional) |
-| `S3_BUCKET` | acquisition | Target S3 bucket name (optional) |
-| `AZURE_STORAGE_CONNECTION_STRING` | acquisition | Azure Blob connection string (optional) |
-| `NEXT_PUBLIC_API_URL` | platform-ui | FastAPI server URL, e.g. `http://localhost:8000` |
-| `NEXT_PUBLIC_USE_MOCK` | platform-ui | Set `false` to use live API data |
+| `OLLAMA_BASE_URL` | ingestion (KG), reasoning | Ollama server, e.g. `http://localhost:11434` |
+| `LM_STUDIO_BASE_URL` | ingestion (KG fallback), reasoning | LM Studio base URL, e.g. `http://localhost:1234/v1` |
+| `LLM_MODEL` | reasoning | Optional `provider/model-name`. Unset keeps `ollama/medgemma:4b` |
+| `LLM_FALLBACK_MODEL` | reasoning | Optional fallback with the same prefix rule |
+| `SGLANG_BASE_URL` | reasoning | OpenAI-compatible base URL when the model prefix is `sglang/` |
+| `LLM_API_KEY` | reasoning | Bearer token for a hosted `sglang/` endpoint. Leave empty for local SGLang |
+| `AUTH_USERNAME` | both APIs | Login name. Default `admin` |
+| `AUTH_PASSWORD_HASH` | both APIs | Bcrypt hash from `make auth-setup` |
+| `AUTH_JWT_SECRET` | both APIs | Shared signing secret so one login works on `:8000` and `:8002` |
+| `REASONING_API_PORT` | reasoning | HTTP port. Default `8000` |
+| `INGESTION_API_PORT` | ingestion | HTTP port. Default `8002` |
 
 ---
 
@@ -304,7 +273,7 @@ All environment variables are referenced in `config/app.yaml` via `${VAR_NAME}` 
 
 1. Edit `config/app.yaml`
 2. For ingestion changes: re-run `make ingest` — the pipeline is deterministic and will rebuild affected artefacts
-3. For agent changes: the FastAPI server reads config at startup — restart with `make serve-api`
+3. For agent changes: the reasoning server reads config when the process starts — restart with `make reasoning-serve` or `make dev`
 4. For acquisition changes: re-run `make fetch`
 
-No source code changes are required for any behavioural change expressible in YAML.
+Model, prompt, retrieval thresholds, and chunk size change in YAML. Adding a new retrieval source still takes a code change in `Agent`, which always calls GraphRAG.
