@@ -770,7 +770,7 @@ export default function IngestionPane({
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 10, fontFamily: "var(--text-mono)", fontSize: 11, lineHeight: 1.4 }}>
               <span>44 chunks</span>
-              <span>214 relationships in Neo4j</span>
+              <span>Graph facts are read from Neo4j for each query</span>
               <span>Type 1 diabetes: take insulin every day</span>
             </div>
             <Callout intent={Intent.NONE} icon="info-sign" style={{ fontSize: 12 }}>

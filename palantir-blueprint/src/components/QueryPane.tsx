@@ -22,6 +22,7 @@ import { ApiError, fetchPdfObjectUrl, fetchSourcePageLayout } from "../lib/api";
 import type { SourcePageLayout } from "../lib/api";
 import { useQueryPoll } from "../lib/useQueryPoll";
 import type { ActiveDocumentContext } from "../lib/api";
+import KnowledgeGraph from "./KnowledgeGraph";
 
 // Configure PDF.js worker (served from node_modules via Vite's new URL() bundling)
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
@@ -479,6 +480,7 @@ export default function QueryPane({
     runQuery: apiRunQuery,
     retrySynthesis,
     resetQuery,
+    graph,
   } = useQueryPoll();
 
   function fillDemoQuery(text: string) {
@@ -722,13 +724,7 @@ export default function QueryPane({
   }
 
   function renderGraphPanel() {
-    return (
-      <NonIdealState
-        icon="diagram-tree"
-        title="Knowledge graph paused"
-        description="Relationship diagrams are hidden until the extracted links match the document."
-      />
-    );
+    return <KnowledgeGraph nodes={graph?.nodes} edges={graph?.edges} />;
   }
 
   return (
