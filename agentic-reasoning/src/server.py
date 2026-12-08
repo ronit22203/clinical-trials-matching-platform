@@ -389,6 +389,7 @@ async def match(
             "found": evidence.get("found", False),
             "matches": matches,
             "graphFacts": evidence.get("graph_facts", []),
+            "graphNodeTypes": evidence.get("graph_node_types") or {},
             "graphAnchor": evidence.get("graph_anchor"),
             "retrievalContext": evidence.get("retrieval_context"),
             "empty": evidence.get("empty"),

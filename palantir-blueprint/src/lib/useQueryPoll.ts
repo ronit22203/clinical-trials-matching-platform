@@ -303,7 +303,7 @@ export function useQueryPoll(): UseQueryPollResult {
       synthesisRequestRef.current = synthesisRequest;
 
       const inlineGraph = focusProvenanceGraph(
-        adaptGraphFromMatch(res.graphFacts, res.matches),
+        adaptGraphFromMatch(res.graphFacts, res.matches, res.graphNodeTypes),
         query,
       );
       if (inlineGraph.nodes.length > 0) {

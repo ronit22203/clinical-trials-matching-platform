@@ -119,6 +119,7 @@ export interface BackendMatchResponse {
   found: boolean;
   matches: BackendMatch[];
   graphFacts: string[];
+  graphNodeTypes?: Record<string, string>;
   graphAnchor?: string | null;
   retrievalContext: BackendRetrievalContext | null;
   empty: BackendEmptyOutcome | null;

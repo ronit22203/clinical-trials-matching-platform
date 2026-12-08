@@ -90,6 +90,26 @@ def _select_graph_facts(records: list[Any], keywords: list[str], limit: int) -> 
     return [f"{head} --[{relation}]--> {tail}" for head, relation, tail, _matched in rows[:limit]]
 
 
+def _types_for_facts(records: list[Any], facts: list[str]) -> dict[str, str]:
+    """Entity label from Neo4j for each name that appears in the selected facts."""
+    wanted = set(facts)
+    types: dict[str, str] = {}
+    for record in records:
+        head = str(record["head"])
+        tail = str(record["tail"])
+        relation = str(record["relation"])
+        fact = f"{head} --[{relation}]--> {tail}"
+        if fact not in wanted:
+            continue
+        head_type = record.get("head_type")
+        tail_type = record.get("tail_type")
+        if isinstance(head_type, str) and head_type and head not in types:
+            types[head] = head_type
+        if isinstance(tail_type, str) and tail_type and tail not in types:
+            types[tail] = tail_type
+    return types
+
+
 def _looks_like_document_reference(value: str) -> bool:
     words = {word.lower() for word in re.findall(r"[a-zA-Z]+", value)}
     return (
@@ -327,7 +347,8 @@ class GraphRAGTool(BaseTool):
                  reduce(best = 0, kw IN matched |
                    CASE WHEN size(kw) > best THEN size(kw) ELSE best END
                  ) AS rank
-            RETURN h.name AS head, type(r) AS relation, t.name AS tail
+            RETURN h.name AS head, type(r) AS relation, t.name AS tail,
+                   h.type AS head_type, t.type AS tail_type
             ORDER BY size(matched) DESC, rank ASC
             LIMIT $candidate_limit
         """
@@ -354,7 +375,8 @@ class GraphRAGTool(BaseTool):
             )
             return []
         observe_neo4j_query(timed_seconds() - neo4j_started)
-        return _select_graph_facts(records, keywords, limit)
+        facts = _select_graph_facts(records, keywords, limit)
+        return facts, _types_for_facts(records, facts)
 
     def _parse_request(
         self,
@@ -491,12 +513,17 @@ class GraphRAGTool(BaseTool):
         vector_results = candidates[:limit]
         resolved_slug = source_slug or (Path(source).stem if source else None)
         graph_source = f"{resolved_slug}_chunks" if resolved_slug else None
-        graph_facts = self._graph_context(
+        graph_context = self._graph_context(
             keywords,
             neo4j_limit,
             target,
             graph_source,
         )
+        if isinstance(graph_context, tuple):
+            graph_facts, graph_node_types = graph_context
+        else:
+            graph_facts = graph_context
+            graph_node_types = {}
         graph_anchor = None
         if graph_facts:
             match = re.match(r"^(.+?)\s+--\[", graph_facts[0].strip())
@@ -533,6 +560,7 @@ class GraphRAGTool(BaseTool):
             "keywords": keywords,
             "vector_results": vector_results,
             "graph_facts": graph_facts,
+            "graph_node_types": graph_node_types,
             "graph_anchor": graph_anchor,
             "retrieval_context": {
                 **target,
