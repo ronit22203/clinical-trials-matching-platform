@@ -148,18 +148,31 @@ export function adaptResult(match: BackendMatch, index: number): TrialResult {
 
 const GRAPH_FACT_RE = /^(.+?)\s+--\[(.+?)\]-->\s+(.+)$/;
 
-const TIER_TYPE_MAP: Record<number, NodeType> = {
-  1: "condition",
-  2: "medication",
+const ENTITY_TYPE_MAP: Record<string, NodeType> = {
+  Condition: "condition",
+  Symptom: "condition",
+  Medication: "medication",
+  Biomarker: "lab",
+  DiagnosticTest: "lab",
+  Procedure: "lab",
 };
+
+function displayNodeType(entityType: string | undefined): NodeType {
+  if (!entityType) return "relation";
+  return ENTITY_TYPE_MAP[entityType] ?? "relation";
+}
 
 function ensureNode(
   nodeMap: Map<string, GraphNode>,
   id: string,
-  tier: number
+  entityType: string | undefined,
 ): void {
-  if (nodeMap.has(id)) return;
-  const type: NodeType = TIER_TYPE_MAP[tier] ?? "relation";
+  const type = displayNodeType(entityType);
+  const existing = nodeMap.get(id);
+  if (existing) {
+    if (existing.type === "relation" && type !== "relation") existing.type = type;
+    return;
+  }
   nodeMap.set(id, {
     id,
     label: id,
@@ -171,15 +184,16 @@ function ensureNode(
 
 export function adaptGraphFromMatch(
   graphFacts: string[],
-  matches: BackendMatch[]
+  matches: BackendMatch[],
+  nodeTypes: Record<string, string> = {},
 ): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const nodeMap = new Map<string, GraphNode>();
   const edgeSet = new Set<string>();
   const edges: GraphEdge[] = [];
 
-  function addEdge(from: string, to: string, label: string, headTier = 1, tailTier = 2) {
-    ensureNode(nodeMap, from, headTier);
-    ensureNode(nodeMap, to, tailTier);
+  function addEdge(from: string, to: string, label: string) {
+    ensureNode(nodeMap, from, nodeTypes[from]);
+    ensureNode(nodeMap, to, nodeTypes[to]);
     const key = `${from}|${to}|${label}`;
     if (!edgeSet.has(key)) {
       edgeSet.add(key);
@@ -197,7 +211,7 @@ export function adaptGraphFromMatch(
   // Supplement with inline evidence triplets
   for (const match of matches) {
     for (const ev of match.evidence) {
-      addEdge(ev.head, ev.tail, ev.relation, ev.tier, ev.tier + 1);
+      addEdge(ev.head, ev.tail, ev.relation);
     }
   }
 
@@ -259,15 +273,40 @@ function isMeasuredValue(name: string): boolean {
   return /^\d/.test(trimmed) && trimmed.split(/\s+/).length === 1;
 }
 
+const VAGUE_WORDS = new Set([
+  "MEDICINE", "MEDICATION", "MEDICINES", "TEST", "TESTS", "CHECK", "CHECKUP",
+  "OR", "AND", "YOUR", "THE", "PEOPLE", "PERSON",
+]);
+
 function entityIsGeneric(name: string): boolean {
-  return GENERIC_ENTITIES.has(name.trim().toUpperCase());
+  if (isMeasuredValue(name)) return false;
+  if (GENERIC_ENTITIES.has(name.trim().toUpperCase())) return true;
+  const words = name.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  return words.length > 0 && words.every((word) => VAGUE_WORDS.has(word) || word.length <= 2);
+}
+
+function initials(name: string): string {
+  return name.trim().toUpperCase().split(/\s+/).map((word) => word[0] ?? "").join("");
+}
+
+function isAliasPair(left: string, right: string): boolean {
+  const a = left.trim().toUpperCase();
+  const b = right.trim().toUpperCase();
+  if (!a || !b || a === b) return false;
+  return initials(a) === b || initials(b) === a;
 }
 
 function tokenHits(name: string, tokens: string[]): number {
   const upper = name.toUpperCase();
-  return tokens.reduce((best, token) => (
-    upper.includes(token.toUpperCase()) ? Math.max(best, token.length) : best
-  ), 0);
+  const words = new Set(upper.split(/[^A-Z0-9]+/).filter(Boolean));
+  return tokens.reduce((best, token) => {
+    const probe = token.toUpperCase();
+    if (!upper.includes(probe)) return best;
+    // A1C is the question even when a longer word such as "diabetes" also matches.
+    const focus = /\d/.test(probe) ? 100 : 0;
+    const exact = words.has(probe) ? 50 : 0;
+    return Math.max(best, focus + exact + probe.length);
+  }, 0);
 }
 
 /**
@@ -290,6 +329,7 @@ export function focusProvenanceGraph(
     if (normalized.from.trim().toUpperCase() === normalized.to.trim().toUpperCase()) return [];
     if (tailIsFragment(normalized.to) && !isMeasuredValue(normalized.to)) return [];
     if (entityIsGeneric(normalized.from) || entityIsGeneric(normalized.to)) return [];
+    if (isAliasPair(normalized.from, normalized.to)) return [];
     seen.add(key);
     return [normalized];
   });
@@ -302,7 +342,9 @@ export function focusProvenanceGraph(
     const current = byPair.get(pair);
     if (!current || score > current.score) byPair.set(pair, { edge, score });
   }
-  const ranked = [...byPair.values()].sort((a, b) => b.score - a.score);
+  const rankedAll = [...byPair.values()].sort((a, b) => b.score - a.score);
+  const stronger = rankedAll.filter((item) => canonicalRelation(item.edge.label) !== "ASSOCIATED_WITH");
+  const ranked = stronger.length > 0 ? stronger : rankedAll;
   if (ranked.length === 0 || ranked[0].score === 0) return { nodes: [], edges: [] };
 
   const kept: GraphEdge[] = [];

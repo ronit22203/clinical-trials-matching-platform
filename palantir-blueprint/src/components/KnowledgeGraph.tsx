@@ -255,52 +255,97 @@ export default function KnowledgeGraph({ onTrialClick, highlightedNct, nodes: pr
           onMouseLeave={() => { handleSVGMouseUp(); setHoveredEdge(null); }}
           onClick={() => setSelectedNode(null)}
         >
+          <defs>
+            <marker
+              id="kg-arrow"
+              viewBox="0 0 8 8"
+              refX="7"
+              refY="4"
+              markerWidth="6"
+              markerHeight="6"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--graph-edge)" />
+            </marker>
+            <marker
+              id="kg-arrow-active"
+              viewBox="0 0 8 8"
+              refX="7"
+              refY="4"
+              markerWidth="6"
+              markerHeight="6"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--status-info)" />
+            </marker>
+          </defs>
           {/* Edges */}
           {liveEdges.map((edge, i) => {
             const f = pointFor(edge.from);
             const t = pointFor(edge.to);
             if (!f || !t) return null;
+            const dx = t.x - f.x;
+            const dy = t.y - f.y;
+            const length = Math.hypot(dx, dy) || 1;
+            const ux = dx / length;
+            const uy = dy / length;
+            const radius = 12;
+            const x1 = f.x + ux * radius;
+            const y1 = f.y + uy * radius;
+            const x2 = t.x - ux * (radius + 4);
+            const y2 = t.y - uy * (radius + 4);
             const edgeDimmed = isEdgeDimmed(edge);
             const edgeActive = selectedNode && !edgeDimmed;
             const isHoveredEdge = hoveredEdge === i;
-            const mx = (f.x + t.x) / 2;
-            const my = (f.y + t.y) / 2;
             const emphasized = Boolean(edgeActive || isHoveredEdge);
+            const along = 0.66;
+            const lane = 14;
+            const lx = x1 + (x2 - x1) * along - uy * lane;
+            const ly = y1 + (y2 - y1) * along + ux * lane;
+            const showLabel = liveEdges.length <= 14 || isHoveredEdge || edgeActive;
+            const labelWidth = Math.max(28, edge.label.length * 4.6);
             return (
-              <g key={i} opacity={edgeDimmed ? 0.07 : 1}>
+              <g key={`${edge.from}-${edge.label}-${edge.to}`} opacity={edgeDimmed ? 0.07 : 1}>
                 <line
-                  x1={f.x} y1={f.y}
-                  x2={t.x} y2={t.y}
+                  x1={x1} y1={y1}
+                  x2={x2} y2={y2}
                   stroke={emphasized ? "var(--status-info)" : "var(--graph-edge)"}
                   strokeWidth={emphasized ? 2.25 : 1.75}
                   vectorEffect="non-scaling-stroke"
                   strokeLinecap="round"
+                  markerEnd={emphasized ? "url(#kg-arrow-active)" : "url(#kg-arrow)"}
                 />
-                {/* Invisible wider hit area for edge hover */}
                 <line
-                  x1={f.x} y1={f.y}
-                  x2={t.x} y2={t.y}
+                  x1={x1} y1={y1}
+                  x2={x2} y2={y2}
                   stroke="transparent"
                   strokeWidth={12}
                   style={{ cursor: "default" }}
                   onMouseEnter={() => setHoveredEdge(i)}
                   onMouseLeave={() => setHoveredEdge(null)}
                 />
-                {edge.label && (
-                  <text
-                    x={mx} y={my - 4}
-                    textAnchor="middle"
-                    fontSize={8}
-                    fill={edgeActive || isHoveredEdge ? "var(--status-info)" : "var(--graph-edge)"}
-                    fontFamily="monospace"
-                    opacity={liveEdges.length <= 14 || isHoveredEdge || edgeActive ? 1 : 0}
-                    style={{
-                      pointerEvents: "none",
-                      transition: "opacity 0.15s",
-                    }}
-                  >
-                    {edge.label}
-                  </text>
+                {edge.label && showLabel && (
+                  <g style={{ pointerEvents: "none" }}>
+                    <rect
+                      x={lx - labelWidth / 2}
+                      y={ly - 7}
+                      width={labelWidth}
+                      height={11}
+                      rx={2}
+                      fill="var(--surface-1)"
+                      opacity={0.92}
+                    />
+                    <text
+                      x={lx}
+                      y={ly + 1}
+                      textAnchor="middle"
+                      fontSize={8}
+                      fill={emphasized ? "var(--status-info)" : "var(--graph-edge)"}
+                      fontFamily="monospace"
+                    >
+                      {edge.label}
+                    </text>
+                  </g>
                 )}
               </g>
             );
@@ -311,7 +356,7 @@ export default function KnowledgeGraph({ onTrialClick, highlightedNct, nodes: pr
             const c = NODE_COLORS[node.type];
             const isSel = selectedNode === node.id;
             const isHov = hoveredNode === node.id;
-            const isHighTrial = node.nctId === highlightedNct;
+            const isHighTrial = Boolean(highlightedNct && node.nctId === highlightedNct);
             const dimmed = isDimmed(node.id);
             return (
               <g
