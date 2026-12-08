@@ -80,6 +80,13 @@ data_ingestion:
     database: neo4j
   knowledge_graph:
     enabled: true
+    # llm keeps the one-pass triplet prompt. typed runs GLiNER spans, then
+    # the matrix, then medgemma as a labeler. Leave this on llm until a
+    # typed fixture run is the one you want resumed.
+    extractor: typed
+    gliner_model: Ihor/gliner-biomed-base-v1.0
+    gliner_threshold: 0.5
+    gliner_device: cpu
     model: medgemma:4b
     chat_url: ${OLLAMA_BASE_URL}/v1/chat/completions
     fallback_model: medgemma:4b

@@ -29,6 +29,20 @@ from urllib.parse import urlsplit, urlunsplit
 import requests
 from neo4j import GraphDatabase
 
+from src.processors.entity_spans import configure_encoder, extract_spans
+from src.processors.entity_spans import model_id as gliner_model_id
+from src.processors.entity_spans import threshold as gliner_threshold
+from src.processors.relation_candidates import candidate_pairs
+from src.processors.relation_classify import classify_pairs
+from src.processors.relation_normalize import fold_plurals, normalize
+from src.processors.relation_schema import (
+    LABELS,
+    MATRIX,
+    PIPELINE_VERSION,
+    Span,
+    matrix_fingerprint,
+)
+
 logger = logging.getLogger(__name__)
 
 _MANIFEST_VERSION = 2
@@ -264,6 +278,13 @@ class GraphCreator:
         self.min_chars: int = kg_cfg.get("min_chunk_chars", 50)
         chunk_cfg: dict = config.get("chunking", {})
         self.filter_boilerplate: bool = chunk_cfg.get("filter_boilerplate", True)
+        self.extractor: str = str(kg_cfg.get("extractor", "llm") or "llm").strip().lower()
+        configure_encoder(
+            model=str(kg_cfg.get("gliner_model") or ""),
+            threshold=kg_cfg.get("gliner_threshold"),
+            device=str(kg_cfg.get("gliner_device") or ""),
+        )
+        self._associated_seen: set[tuple[str, str, frozenset[str]]] = set()
 
         # Build relation verbs string from config (or defaults)
         relation_verbs: list[str] = kg_cfg.get("relation_verbs", _DEFAULT_RELATION_VERBS)
@@ -498,6 +519,62 @@ class GraphCreator:
             self._activate_endpoint(fallback)
             return self._post(prompt, use_schema), fallback
 
+    def _complete_object(self, prompt: str) -> dict | None:
+        """Post a classification prompt and return a JSON object, or None.
+
+        Uses the same health check, fallback, and retry budget as triplet
+        extraction. Schema mode stays off: the typed prompt asks for labels,
+        not triplets. A timeout or a non-object body is a failure.
+        """
+        endpoint = self._select_healthy_endpoint()
+        if endpoint is None:
+            return None
+
+        for attempt in range(self.max_retries):
+            try:
+                resp, endpoint = self._post_with_failover(
+                    prompt, use_schema=False, endpoint=endpoint
+                )
+                if resp.status_code != 200:
+                    logger.warning(
+                        "LLM HTTP %s (attempt %d): %s",
+                        resp.status_code,
+                        attempt + 1,
+                        resp.text[:200],
+                    )
+                    time.sleep(2**attempt)
+                    continue
+                raw_content: str = resp.json()["choices"][0]["message"]["content"]
+                parsed = _sanitize_json(raw_content)
+                if not isinstance(parsed, dict):
+                    raise TypeError("Relation classifier did not return a JSON object")
+                return parsed
+            except (KeyError, IndexError):
+                logger.warning("Unexpected response schema (attempt %d)", attempt + 1)
+            except (json.JSONDecodeError, ValueError, TypeError) as exc:
+                logger.warning("JSON parse error (attempt %d): %s", attempt + 1, exc)
+            except requests.exceptions.Timeout:
+                logger.warning(
+                    "LLM timeout (attempt %d/%d)", attempt + 1, self.max_retries
+                )
+            except requests.exceptions.ConnectionError:
+                logger.warning(
+                    "LLM connection error (attempt %d/%d)",
+                    attempt + 1,
+                    self.max_retries,
+                )
+            except Exception:
+                logger.exception("Classification error")
+
+            if attempt < self.max_retries - 1:
+                time.sleep(2**attempt)
+
+        logger.warning(
+            "relation classifier: all %d attempts failed — chunk will not be marked done",
+            self.max_retries,
+        )
+        return None
+
     def extract_triplets(self, text: str) -> list[dict] | None:
         """
         Send *text* to the configured LLM and return validated triplets.
@@ -663,6 +740,109 @@ class GraphCreator:
         )
         return len(triplets)
 
+    def write_typed_relation(
+        self,
+        *,
+        head: str,
+        head_type: str,
+        head_score: float,
+        tail: str,
+        tail_type: str,
+        tail_score: float,
+        relation: str,
+        source_file: str,
+        chunk_id: int,
+        scope: str,
+        byte_start: int | None,
+        byte_end: int | None,
+        head_start: int,
+        head_end: int,
+        tail_start: int,
+        tail_end: int,
+    ) -> int:
+        """Write one matrix relation. Unknown verbs are dropped, not rewritten.
+
+        ``ASSOCIATED_WITH`` is one edge per unordered name pair for this source
+        and scope. A later chunk that states the pair in the other direction
+        does not add a second edge.
+        """
+        if relation not in MATRIX or not relation.isidentifier():
+            return 0
+        if head == tail:
+            return 0
+        if relation == "ASSOCIATED_WITH" and self._associated_exists(
+            head, tail, source_file, scope
+        ):
+            return 0
+
+        query = f"""
+        MERGE (h:Entity {{name: $head}})
+        SET h.type = CASE
+            WHEN h.ner_score IS NULL OR h.ner_score < $head_score THEN $head_type
+            ELSE h.type END,
+            h.ner_score = CASE
+            WHEN h.ner_score IS NULL OR h.ner_score < $head_score THEN $head_score
+            ELSE h.ner_score END
+        MERGE (t:Entity {{name: $tail}})
+        SET t.type = CASE
+            WHEN t.ner_score IS NULL OR t.ner_score < $tail_score THEN $tail_type
+            ELSE t.type END,
+            t.ner_score = CASE
+            WHEN t.ner_score IS NULL OR t.ner_score < $tail_score THEN $tail_score
+            ELSE t.ner_score END
+        MERGE (h)-[r:{relation} {{
+            source: $source, chunk_id: $chunk_id, scope: $scope
+        }}]->(t)
+        SET r.byte_start = $byte_start,
+            r.byte_end = $byte_end,
+            r.tier = 1,
+            r.head_start = $head_start,
+            r.head_end = $head_end,
+            r.tail_start = $tail_start,
+            r.tail_end = $tail_end
+        """
+        with self._driver.session() as session:
+            session.run(
+                query,
+                head=head,
+                head_type=head_type,
+                head_score=head_score,
+                tail=tail,
+                tail_type=tail_type,
+                tail_score=tail_score,
+                source=source_file,
+                chunk_id=chunk_id,
+                scope=scope,
+                byte_start=byte_start,
+                byte_end=byte_end,
+                head_start=head_start,
+                head_end=head_end,
+                tail_start=tail_start,
+                tail_end=tail_end,
+            )
+        if relation == "ASSOCIATED_WITH":
+            self._associated_seen.add((source_file, scope, frozenset({head, tail})))
+        return 1
+
+    def _associated_exists(self, head: str, tail: str, source_file: str, scope: str) -> bool:
+        """True when this source already stores the pair in either direction."""
+        key = (source_file, scope, frozenset({head, tail}))
+        if key in self._associated_seen:
+            return True
+        query = """
+        MATCH (a:Entity {name: $head})-[r:ASSOCIATED_WITH]-(b:Entity {name: $tail})
+        WHERE r.source = $source AND (r.scope = $scope OR r.scope IS NULL)
+        RETURN count(r) AS existing
+        """
+        with self._driver.session() as session:
+            result = session.run(
+                query, head=head, tail=tail, source=source_file, scope=scope
+            )
+            record = result.single()
+        if not record or record.get("existing") is None:
+            return False
+        return int(record["existing"]) > 0
+
     # ── resume helpers ────────────────────────────────────────────────────────
 
     @staticmethod
@@ -723,6 +903,12 @@ class GraphCreator:
             "min_chunk_chars": self.min_chars,
             "relation_verbs": self._relation_verbs_str,
             "few_shot_examples": self._few_shot_text,
+            "extractor": self.extractor,
+            "pipeline_version": PIPELINE_VERSION,
+            "labels": list(LABELS),
+            "matrix": matrix_fingerprint(),
+            "gliner_model": gliner_model_id(),
+            "gliner_threshold": gliner_threshold(),
         }
         serialized = json.dumps(
             fingerprint_input, sort_keys=True, ensure_ascii=False, separators=(",", ":")
@@ -764,6 +950,74 @@ class GraphCreator:
         if not record or record.get("relationships") is None:
             return 0
         return int(record["relationships"])
+
+    def _typed_document_index(
+        self, chunks: list[dict[str, Any]], eligible: set[int]
+    ) -> tuple[dict[int, list[Span]], set[str]] | None:
+        """Span every eligible chunk once so plural fold sees the whole document."""
+        try:
+            found_by_chunk: dict[int, list[Span]] = {}
+            attested: set[str] = set()
+            for index in sorted(eligible):
+                content = str(chunks[index].get("content", ""))
+                found = extract_spans(content)
+                found_by_chunk[index] = found
+                attested.update(normalize(span.text) for span in found)
+            return found_by_chunk, attested
+        except Exception:
+            logger.exception("Typed span extraction failed")
+            return None
+
+    def _write_typed_chunk(
+        self,
+        content: str,
+        spans: list[Span],
+        attested: set[str],
+        source_file: str,
+        chunk_id: int,
+        byte_start: int | None,
+        byte_end: int | None,
+        scope: str,
+    ) -> int | None:
+        """Classify one chunk and write matrix relations. None means retry later."""
+        pairs, _rejected = candidate_pairs(content, spans)
+        labels = classify_pairs(content, pairs, self._complete_object)
+        if labels is None:
+            return None
+        written = 0
+        for pair, relation in zip(pairs, labels, strict=True):
+            if relation is None:
+                continue
+            head_name = fold_plurals(normalize(pair.head.text), attested, content)
+            tail_name = fold_plurals(normalize(pair.tail.text), attested, content)
+            head_span = (pair.head.start, pair.head.end)
+            tail_span = (pair.tail.start, pair.tail.end)
+            head_label, tail_label = pair.head.label, pair.tail.label
+            head_score, tail_score = pair.head.score, pair.tail.score
+            if relation == "ASSOCIATED_WITH" and head_span[0] > tail_span[0]:
+                head_name, tail_name = tail_name, head_name
+                head_label, tail_label = tail_label, head_label
+                head_score, tail_score = tail_score, head_score
+                head_span, tail_span = tail_span, head_span
+            written += self.write_typed_relation(
+                head=head_name,
+                head_type=head_label,
+                head_score=head_score,
+                tail=tail_name,
+                tail_type=tail_label,
+                tail_score=tail_score,
+                relation=relation,
+                source_file=source_file,
+                chunk_id=chunk_id,
+                scope=scope,
+                byte_start=byte_start,
+                byte_end=byte_end,
+                head_start=head_span[0],
+                head_end=head_span[1],
+                tail_start=tail_span[0],
+                tail_end=tail_span[1],
+            )
+        return written
 
     # ── pipeline entry-point ──────────────────────────────────────────────────
 
@@ -859,6 +1113,25 @@ class GraphCreator:
             and not (self.filter_boilerplate and chunk.get("is_boilerplate", False))
         }
         total_triplets = 0
+        typed = self.extractor == "typed"
+        spans_by_chunk: dict[int, list[Span]] = {}
+        attested: set[str] = set()
+        if typed:
+            self._associated_seen = {
+                key
+                for key in self._associated_seen
+                if not (key[0] == file_key and key[1] == scope)
+            }
+            pending = eligible_chunks - processed_chunks
+            if pending:
+                indexed = self._typed_document_index(chunks, eligible_chunks)
+                if indexed is None:
+                    logger.error(
+                        "event=kg_chunk_unprocessed source=%s reason=span_extractor_failed",
+                        file_key,
+                    )
+                    return 0
+                spans_by_chunk, attested = indexed
 
         for index in sorted(eligible_chunks):
             if index in processed_chunks:
@@ -867,22 +1140,41 @@ class GraphCreator:
             content = str(chunk.get("content", ""))
             logger.info("  Chunk %d/%d — extracting triplets…", index + 1, len(chunks))
             try:
-                triplets = self.extract_triplets(content)
-                if triplets is None:
-                    logger.warning(
-                        "event=kg_chunk_unprocessed source=%s chunk=%d reason=extractor_unavailable",
+                if typed:
+                    written = self._write_typed_chunk(
+                        content,
+                        spans_by_chunk.get(index, []),
+                        attested,
                         file_key,
                         index,
+                        byte_start=chunk.get("char_start"),
+                        byte_end=chunk.get("char_end"),
+                        scope=scope,
                     )
-                    continue
-                written = self.write_triplets(
-                    triplets,
-                    file_key,
-                    index,
-                    byte_start=chunk.get("char_start"),
-                    byte_end=chunk.get("char_end"),
-                    scope=scope,
-                )
+                    if written is None:
+                        logger.warning(
+                            "event=kg_chunk_unprocessed source=%s chunk=%d reason=classifier_failed",
+                            file_key,
+                            index,
+                        )
+                        continue
+                else:
+                    triplets = self.extract_triplets(content)
+                    if triplets is None:
+                        logger.warning(
+                            "event=kg_chunk_unprocessed source=%s chunk=%d reason=extractor_unavailable",
+                            file_key,
+                            index,
+                        )
+                        continue
+                    written = self.write_triplets(
+                        triplets,
+                        file_key,
+                        index,
+                        byte_start=chunk.get("char_start"),
+                        byte_end=chunk.get("char_end"),
+                        scope=scope,
+                    )
             except KeyboardInterrupt:
                 logger.info("Interrupted at chunk %d/%d. Re-run to resume.", index + 1, len(chunks))
                 raise

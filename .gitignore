@@ -57,7 +57,7 @@ data/demo-snapshots/**
 !data/pdfs/raw/medrxiv/2026/04/22/10.64898/2026.03.17.26348414/paper.pdf
 !data/qdrant/.gitkeep
 !data/temporal/.gitkeep
-
+neo4j-port/
 # ─── Logs ─────────────────────────────────────────────────────────────────────
 *.log
 *.log.*
