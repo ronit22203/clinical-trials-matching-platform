@@ -15,6 +15,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from scripts.build_knowledge_graph import KnowledgeGraphBuilder
 from src.processors.graph_creator import GraphCreator
+from src.processors.relation_schema import Span
 
 
 class _FakeSession:
@@ -389,3 +390,184 @@ def test_counts_are_returned_by_file_directory_and_builder(
         wrapped_creator.process_chunks_dir.assert_called_once_with(
             artifact_dir, scope="patient_context", force=True
         )
+
+
+def _labels(_content: str, pairs: list, _complete: object) -> list[str | None]:
+    return [
+        "TREATS" if "TREATS" in pair.allowed else None
+        for pair in pairs
+    ]
+
+
+def test_typed_extractor_does_not_call_one_pass(
+    creator: GraphCreator, artifact_dir: Path
+) -> None:
+    creator.extractor = "typed"
+    chunks_file = _write_chunks(artifact_dir, "Metformin treats diabetes.")
+    creator.extract_triplets = MagicMock(
+        return_value=[{"head": "A", "relation": "TREATS", "tail": "B", "tier": 1}]
+    )
+    spans = [
+        Span("Metformin", "Medication", 0, 9, 0.91),
+        Span("diabetes", "Condition", 17, 25, 0.8),
+    ]
+    with (
+        patch("src.processors.graph_creator.extract_spans", return_value=spans),
+        patch("src.processors.graph_creator.classify_pairs", side_effect=_labels),
+    ):
+        assert creator.process_chunks_file(chunks_file, force=True) == 1
+
+    creator.extract_triplets.assert_not_called()
+    merge_calls = [
+        call for call in creator._driver.session_instance.calls if "MERGE" in call[0]
+    ]
+    assert len(merge_calls) == 1
+    query, params = merge_calls[0]
+    assert "[r:TREATS" in query
+    assert "r.tier = 1" in query
+    assert "r.byte_start = $byte_start" in query
+    assert params["head"] == "METFORMIN"
+    assert params["tail"] == "DIABETES"
+    assert params["byte_start"] == 3
+    assert params["head_start"] == 0
+    assert params["scope"] == "literature"
+    assert params["head_type"] == "Medication"
+
+
+def test_typed_writer_drops_verbs_outside_the_matrix(creator: GraphCreator) -> None:
+    assert creator.write_typed_relation(
+        head="DIABETES",
+        head_type="Condition",
+        head_score=0.5,
+        tail="DENTIST",
+        tail_type="Clinician",
+        tail_score=0.5,
+        relation="CHOOSING",
+        source_file="sample_chunks",
+        chunk_id=0,
+        scope="literature",
+        byte_start=0,
+        byte_end=10,
+        head_start=0,
+        head_end=8,
+        tail_start=9,
+        tail_end=16,
+    ) == 0
+    assert creator._driver.session_instance.calls == []
+
+
+def test_non_json_classifier_body_leaves_the_chunk_unprocessed(
+    creator: GraphCreator, artifact_dir: Path
+) -> None:
+    creator.extractor = "typed"
+    chunks_file = _write_chunks(artifact_dir, "Metformin treats diabetes.")
+    creator.extract_triplets = MagicMock()
+    spans = [
+        Span("Metformin", "Medication", 0, 9, 0.91),
+        Span("diabetes", "Condition", 17, 25, 0.8),
+    ]
+    with (
+        patch("src.processors.graph_creator.extract_spans", return_value=spans),
+        patch(
+            "src.processors.graph_creator.requests.get",
+            return_value=_model_list_response(["primary-model"]),
+        ),
+        patch(
+            "src.processors.graph_creator.requests.post",
+            return_value=_response("not json"),
+        ) as post,
+    ):
+        assert creator.process_chunks_file(chunks_file, force=True) == 0
+
+    creator.extract_triplets.assert_not_called()
+    post.assert_called()
+    manifest = json.loads((artifact_dir / ".kg_progress.json").read_text())
+    document = manifest["documents"]["sample_chunks"]
+    assert document["processed_chunks"] == []
+    assert document["complete"] is False
+    assert not any("MERGE" in query for query, _params in creator._driver.session_instance.calls)
+
+
+def test_associated_with_is_one_edge_for_the_unordered_pair(
+    creator: GraphCreator,
+) -> None:
+    shared = {
+        "head_type": "Condition",
+        "head_score": 0.9,
+        "tail_type": "Condition",
+        "tail_score": 0.4,
+        "relation": "ASSOCIATED_WITH",
+        "source_file": "sample_chunks",
+        "scope": "literature",
+        "byte_start": 0,
+        "byte_end": 20,
+    }
+    assert creator.write_typed_relation(
+        head="HEART ATTACK",
+        tail="STROKE",
+        chunk_id=0,
+        head_start=0,
+        head_end=12,
+        tail_start=16,
+        tail_end=22,
+        **shared,
+    ) == 1
+    assert creator.write_typed_relation(
+        head="STROKE",
+        tail="HEART ATTACK",
+        chunk_id=1,
+        head_start=0,
+        head_end=6,
+        tail_start=10,
+        tail_end=22,
+        **shared,
+    ) == 0
+    merge_calls = [
+        call for call in creator._driver.session_instance.calls if "MERGE" in call[0]
+    ]
+    assert len(merge_calls) == 1
+    assert merge_calls[0][1]["head"] == "HEART ATTACK"
+    assert merge_calls[0][1]["tail"] == "STROKE"
+
+
+def test_plural_fold_uses_names_from_earlier_chunks(
+    creator: GraphCreator, artifact_dir: Path
+) -> None:
+    creator.extractor = "typed"
+    chunks_file = artifact_dir / "sample_chunks.json"
+    chunks_file.write_text(
+        json.dumps(
+            {
+                "chunks": [
+                    {"content": "medicine treats diabetes", "char_start": 0, "char_end": 24},
+                    {"content": "medicines treat diabetes", "char_start": 25, "char_end": 49},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def spans_for(text: str) -> list[Span]:
+        diabetes = text.index("diabetes")
+        if text.startswith("medicines"):
+            return [
+                Span("medicines", "Medication", 0, 9, 0.6),
+                Span("diabetes", "Condition", diabetes, diabetes + 8, 0.8),
+            ]
+        return [
+            Span("medicine", "Medication", 0, 8, 0.9),
+            Span("diabetes", "Condition", diabetes, diabetes + 8, 0.8),
+        ]
+
+    with (
+        patch("src.processors.graph_creator.extract_spans", side_effect=spans_for),
+        patch("src.processors.graph_creator.classify_pairs", side_effect=_labels),
+    ):
+        assert creator.process_chunks_file(chunks_file, force=True) == 2
+
+    heads = [
+        params["head"]
+        for query, params in creator._driver.session_instance.calls
+        if "MERGE" in query
+    ]
+    assert heads == ["MEDICINE", "MEDICINE"]
