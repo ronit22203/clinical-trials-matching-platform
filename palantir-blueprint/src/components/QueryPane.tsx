@@ -35,9 +35,9 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 type DetailPane = "provenance" | "graph";
 
 const DEMO_QUERIES = [
-  "What does this booklet say a person with type 1 diabetes needs every day?",
-  "What A1C goal does the booklet give for many people with diabetes, and what blood pressure goal does it give for most people?",
-  "What does the booklet say happens to gestational diabetes after the baby is born?",
+  "What is the starting adult dose of GLUCOPHAGE?",
+  "What warning does the label give about lactic acidosis?",
+  "Who is GLUCOPHAGE indicated for?",
 ];
 
 const FILTER_OPTIONS = {

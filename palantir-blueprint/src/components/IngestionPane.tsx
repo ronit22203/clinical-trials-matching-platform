@@ -76,12 +76,8 @@ const SNAPSHOT_STEPS: PipelineStep[] = [
   },
 ];
 
-const SNAPSHOT_OCR_PAGES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
-
-function snapshotOcrSrc(index: number): string {
-  const bookletPage = SNAPSHOT_OCR_PAGES[index - 1] ?? SNAPSHOT_OCR_PAGES[0];
-  return `/demo/ocr/NIDDK-4-Steps-Manage-Your-Diabetes_page_${String(bookletPage).padStart(3, "0")}_debug.png`;
-}
+const SNAPSHOT_SLUG = "020357s034,021202s018lbl";
+const SNAPSHOT_OCR_PAGES = 31;
 
 // Word-level OCR bounding boxes
 // Heatmap grid — 6 columns × 9 rows of simulated confidence values
@@ -758,7 +754,7 @@ export default function IngestionPane({
               <Icon icon="document" size={14} style={{ marginTop: 2 }} />
               <div style={{ minWidth: 0 }}>
                 <H5 style={{ margin: 0, fontFamily: "var(--text-mono)", fontSize: 12 }}>
-                  NIDDK-4-Steps-Manage-Your-Diabetes.pdf
+                  020357s034,021202s018lbl.pdf
                 </H5>
                 <div style={{ fontFamily: "var(--text-mono)", fontSize: 10, color: "var(--status-nominal)", marginTop: 2 }}>
                   Pre-indexed in snapshot
@@ -766,12 +762,12 @@ export default function IngestionPane({
               </div>
             </div>
             <div style={{ fontSize: 13, marginBottom: 10, lineHeight: 1.4 }}>
-              NIDDK — 4 steps to manage your diabetes for life
+              GLUCOPHAGE (metformin hydrochloride) prescribing information
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 10, fontFamily: "var(--text-mono)", fontSize: 11, lineHeight: 1.4 }}>
-              <span>44 chunks</span>
+              <span>111 chunks</span>
               <span>Graph facts are read from Neo4j for each query</span>
-              <span>Type 1 diabetes: take insulin every day</span>
+              <span>GLUCOPHAGE and GLUCOPHAGE XR tablets</span>
             </div>
             <Callout intent={Intent.NONE} icon="info-sign" style={{ fontSize: 12 }}>
               Live PDF upload is disabled on the hosted demo. <span style={{ fontFamily: "var(--text-mono)" }}>/api/ingest/*</span> returns 404.
@@ -795,16 +791,15 @@ export default function IngestionPane({
               OCR Debug Visualization
             </H5>
             <div style={{ fontSize: 12, lineHeight: 1.45, marginBottom: 8, color: "var(--text-dim)" }}>
-              Bounding boxes from the saved Surya pass on NIDDK-4-Steps-Manage-Your-Diabetes. These pages ship with the UI because the hosted demo does not serve /api/ingest.
+              Bounding boxes from the saved Surya pass on 020357s034,021202s018lbl.
             </div>
             <OcrDebugViz
-              slug="NIDDK-4-Steps-Manage-Your-Diabetes"
-              staticSrc={snapshotOcrSrc(snapshotOcrPage)}
+              slug={SNAPSHOT_SLUG}
               page={snapshotOcrPage}
-              pageCount={SNAPSHOT_OCR_PAGES.length}
+              pageCount={SNAPSHOT_OCR_PAGES}
               onPageChange={setSnapshotOcrPage}
               height={240}
-              caption={`page ${SNAPSHOT_OCR_PAGES[snapshotOcrPage - 1]}`}
+              caption={`page ${snapshotOcrPage}`}
             />
           </div>
         )}
