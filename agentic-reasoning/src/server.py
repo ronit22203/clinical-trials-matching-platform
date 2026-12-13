@@ -523,7 +523,9 @@ async def health() -> JSONResponse:
     )
 
 
-_SOURCE_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+# FDA label filenames include a comma (020357s034,021202s018lbl). Slashes stay
+# out so a source name cannot walk out of data/pdfs.
+_SOURCE_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._,-]{0,80}$")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 

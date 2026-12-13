@@ -414,7 +414,7 @@ export async function fetchSourcePageLayout(
   signal?: AbortSignal,
 ): Promise<SourcePageLayout | null> {
   const slug = source.replace(/\.[^.]+$/, "").split("/").pop() ?? "";
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(slug)) return null;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._,-]{0,80}$/.test(slug)) return null;
   const response = await fetch(
     `${API_BASE}/api/sources/${encodeURIComponent(slug)}/ocr/${page}`,
     { headers: authHeaders(), credentials: "same-origin", signal },

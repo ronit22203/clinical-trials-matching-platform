@@ -421,6 +421,18 @@ def test_resolve_source_pdf_finds_file_directly_under_pdf_root(tmp_path) -> None
     assert found == pdf
 
 
+def test_resolve_source_pdf_finds_fda_label_with_comma(tmp_path) -> None:
+    pdf = tmp_path / "020357s034,021202s018lbl.pdf"
+    pdf.write_bytes(b"%PDF")
+
+    found = server.resolve_source_pdf(tmp_path, "020357s034,021202s018lbl.pdf")
+
+    assert found == pdf
+    assert server.source_slug("020357s034,021202s018lbl.pdf") == "020357s034,021202s018lbl"
+    assert server.source_slug("../020357s034,021202s018lbl.pdf") == "020357s034,021202s018lbl"
+    assert server.resolve_source_pdf(tmp_path, "../../etc/passwd.pdf") is None
+
+
 def test_resolve_source_pdf_finds_protocol_inside_nct_folder(tmp_path) -> None:
     folder = tmp_path / "raw" / "clinical_trials" / "NCT01621490"
     folder.mkdir(parents=True)
