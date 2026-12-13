@@ -2,6 +2,8 @@
 
 A newline that only wraps a sentence is not a boundary. Bullet lines are.
 CAUSES and TREATS stay in the allowed set only when that span states them.
+A negation between the two names, or in the lead-in of that same clause, drops
+TREATS and offers CONTRAINDICATED_FOR instead.
 """
 
 from __future__ import annotations
@@ -44,6 +46,11 @@ _REDUCES = re.compile(
 )
 _PREDICTS = re.compile(
     r"\b(?:predicts?|predicted|predicting|predictions?|predictive)\b",
+    re.IGNORECASE,
+)
+# "is not for", "contraindicated in", "do not use", "should not be used".
+_NEGATION = re.compile(
+    r"\b(?:not\s+for|contraindicated|do\s+not\s+use|should\s+not\s+be\s+used)\b",
     re.IGNORECASE,
 )
 
@@ -120,10 +127,37 @@ def _support(text: str, clauses: list[tuple[int, int]], head: Span, tail: Span) 
     return text[start : right.end]
 
 
+def _negation_window(text: str, clauses: list[tuple[int, int]], head: Span, tail: Span) -> str:
+    """Text that can negate the pair, and not a later sentence.
+
+    In one clause this is the lead-in plus the words between the two names, so
+    "Do not use metformin in type 1 diabetes" counts. Across clauses only the
+    gap between the names counts, so an earlier "not for" does not cancel a
+    later "treats".
+    """
+    left, right = (head, tail) if head.start <= tail.start else (tail, head)
+    left_clause = _clause_index(clauses, left)
+    right_clause = _clause_index(clauses, right)
+    if left_clause is not None and left_clause == right_clause:
+        return text[clauses[left_clause][0] : right.start]
+    if right_clause is not None:
+        return text[clauses[right_clause][0] : right.start]
+    return text[left.end : right.start]
+
+
+def _negated(text: str, clauses: list[tuple[int, int]], head: Span, tail: Span) -> bool:
+    return _NEGATION.search(_negation_window(text, clauses, head, tail)) is not None
+
+
 def _supported(relation: str, support: str) -> bool:
-    """ASSOCIATED_WITH and MEASURED_BY need no extra cue. Stronger labels do."""
+    """ASSOCIATED_WITH and MEASURED_BY need no extra cue. Stronger labels do.
+
+    CONTRAINDICATED_FOR is decided from the negation window, not this string.
+    """
     if relation in {"ASSOCIATED_WITH", "MEASURED_BY"}:
         return True
+    if relation == "CONTRAINDICATED_FOR":
+        return False
     if relation == "CAUSES":
         return _CAUSAL.search(support) is not None
     if relation == "TREATS":
@@ -185,6 +219,11 @@ def candidate_pairs(text: str, spans: list[Span]) -> tuple[list[Candidate], dict
             seen.add(identity)
             return
         narrowed = _narrow(allowed, _support(text, clauses, head, tail))
+        if _negated(text, clauses, head, tail):
+            kept = tuple(relation for relation in narrowed if relation != "TREATS")
+            if "CONTRAINDICATED_FOR" in allowed:
+                kept = tuple(dict.fromkeys((*kept, "CONTRAINDICATED_FOR")))
+            narrowed = kept
         if "ASSOCIATED_WITH" in narrowed and not association_holds(text, clauses, head, tail):
             narrowed = tuple(relation for relation in narrowed if relation != "ASSOCIATED_WITH")
         if not narrowed:

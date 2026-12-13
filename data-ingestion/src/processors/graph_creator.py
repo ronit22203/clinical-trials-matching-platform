@@ -78,7 +78,7 @@ Text:
 Output:"""
 
 _DEFAULT_RELATION_VERBS = [
-    "TREATS", "CAUSES", "PREVENTS", "INHIBITS", "INTERACTS_WITH",
+    "TREATS", "CONTRAINDICATED_FOR", "CAUSES", "PREVENTS", "INHIBITS", "INTERACTS_WITH",
     "PREDICTS", "MEASURED_BY", "ASSOCIATED_WITH", "REDUCES", "INCREASES",
     "DIVERGES_FROM", "DEFINED_BY",
 ]
@@ -91,6 +91,7 @@ _DEFAULT_RELATION_VERBS = [
 _ENTITY_NORM_PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r'\bTYPE\s+(\d+)\b'),         r'TYPE\1'),       # TYPE 2 → TYPE2
     (re.compile(r'\bCOVID[\s\-]*19\b'),        'COVID19'),       # COVID-19 / COVID 19 variants
+    (re.compile(r'\bMELLITUS\b'),              ''),              # TYPE2 DIABETES MELLITUS → TYPE2 DIABETES
     (re.compile(r'\s+'),                        ' '),             # collapse internal whitespace
 ]
 
@@ -101,13 +102,13 @@ def _normalize_entity(name: str) -> str:
 
     Steps:
       1. Uppercase + strip leading/trailing whitespace.
-      2. Apply domain-specific regex rewrites (TYPE 2 → TYPE2, etc.).
+      2. Apply domain-specific regex rewrites (TYPE 2 → TYPE2, drop MELLITUS).
       3. Strip trailing punctuation artifacts (commas, periods, semicolons).
     """
     name = name.upper().strip()
     for pattern, replacement in _ENTITY_NORM_PATTERNS:
         name = pattern.sub(replacement, name)
-    return name.strip('.,;:')
+    return name.strip().strip('.,;:')
 
 _FALLBACK_FEW_SHOT = (
     'Example:\n'

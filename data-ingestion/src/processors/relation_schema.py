@@ -21,7 +21,7 @@ LABELS: tuple[str, ...] = (
 )
 
 # Bump when pairing rules change so a finished extract is not reused.
-PIPELINE_VERSION = 3
+PIPELINE_VERSION = 4
 
 
 def _directed(heads: tuple[str, ...], tails: tuple[str, ...]) -> frozenset[tuple[str, str]]:
@@ -85,6 +85,11 @@ MATRIX: dict[str, frozenset[tuple[str, str]]] = {
         ("Condition", "Symptom", "Biomarker"),
     ),
     "TREATS": _directed(
+        ("Medication", "Procedure", "LifestyleFactor"),
+        ("Condition", "Symptom"),
+    ),
+    # Same domain as TREATS. A negation cue, not the model, decides which one is offered.
+    "CONTRAINDICATED_FOR": _directed(
         ("Medication", "Procedure", "LifestyleFactor"),
         ("Condition", "Symptom"),
     ),

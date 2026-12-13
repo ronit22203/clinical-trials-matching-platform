@@ -99,6 +99,7 @@ data_ingestion:
     min_chunk_chars: 50
     relation_verbs:
       - TREATS
+      - CONTRAINDICATED_FOR
       - CAUSES
       - PREVENTS
       - INHIBITS

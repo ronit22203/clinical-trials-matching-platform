@@ -23,6 +23,7 @@ def build_prompt(chunk: str, pairs: list[Candidate]) -> str:
 Choose a relation for each numbered pair. The relation points from the head to the tail. \
 Use only the text. The head and tail strings are fixed. \
 Choose CAUSES, TREATS, INCREASES, REDUCES, or PREDICTS only when the text states that stronger link from the head to the tail. \
+Choose CONTRAINDICATED_FOR when the text says the head is not for, contraindicated in, or should not be used for the tail. \
 Choose ASSOCIATED_WITH when the text links them without that stronger claim. \
 Choose NONE when the text does not state a link from the head to the tail. \
 Choose only from that pair's Allowed list.

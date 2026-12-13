@@ -14,7 +14,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from scripts.build_knowledge_graph import KnowledgeGraphBuilder
-from src.processors.graph_creator import GraphCreator
+from src.processors.graph_creator import GraphCreator, _normalize_entity
 from src.processors.relation_schema import Span
 
 
@@ -528,6 +528,13 @@ def test_associated_with_is_one_edge_for_the_unordered_pair(
     assert len(merge_calls) == 1
     assert merge_calls[0][1]["head"] == "HEART ATTACK"
     assert merge_calls[0][1]["tail"] == "STROKE"
+
+
+def test_diabetes_mellitus_merges_with_the_short_name() -> None:
+    assert _normalize_entity("type 2 diabetes mellitus") == "TYPE2 DIABETES"
+    assert _normalize_entity("TYPE2 DIABETES MELLITUS") == "TYPE2 DIABETES"
+    assert _normalize_entity("TYPE 1") == "TYPE1"
+    assert _normalize_entity("Type 1") == _normalize_entity("TYPE1")
 
 
 def test_plural_fold_uses_names_from_earlier_chunks(

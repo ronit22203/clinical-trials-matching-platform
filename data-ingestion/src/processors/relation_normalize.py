@@ -1,6 +1,7 @@
 """Attested plural fold for typed entity names.
 
-Names still pass through the healthcare normalizer (TYPE 2 and TYPE2 agree).
+Names still pass through the healthcare normalizer (TYPE 2 and TYPE2 agree,
+and a trailing MELLITUS is dropped before the Neo4j merge).
 A plural folds only when the singular is already an entity name or a whole
 word in the chunk. The caller supplies names attested across the document.
 """

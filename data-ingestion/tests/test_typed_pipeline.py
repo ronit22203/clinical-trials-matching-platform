@@ -221,6 +221,56 @@ class PairTests(unittest.TestCase):
         self.assertEqual(refine_label("heart attack", "Symptom"), "Condition")
         self.assertEqual(refine_label("thirst", "Symptom"), "Symptom")
 
+    def test_not_for_is_a_contraindication_and_not_a_treatment(self) -> None:
+        text = "GLUCOPHAGE is not for people with type 1 diabetes."
+        disease = text.index("type 1 diabetes")
+        spans = [
+            span("GLUCOPHAGE", "Medication", 0, len("GLUCOPHAGE")),
+            span("type 1 diabetes", "Condition", disease, disease + len("type 1 diabetes")),
+        ]
+        pairs, _rejected = candidate_pairs(text, spans)
+        directed = [pair for pair in pairs if pair.head.text == "GLUCOPHAGE"]
+        self.assertEqual(len(directed), 1)
+        self.assertIn("CONTRAINDICATED_FOR", directed[0].allowed)
+        self.assertNotIn("TREATS", directed[0].allowed)
+
+    def test_do_not_use_before_the_drug_is_a_contraindication(self) -> None:
+        text = "Do not use metformin in patients with metabolic acidosis."
+        drug = text.index("metformin")
+        disease = text.index("metabolic acidosis")
+        spans = [
+            span("metformin", "Medication", drug, drug + len("metformin")),
+            span("metabolic acidosis", "Condition", disease, disease + len("metabolic acidosis")),
+        ]
+        pairs, _rejected = candidate_pairs(text, spans)
+        directed = [pair for pair in pairs if pair.head.text == "metformin"]
+        self.assertEqual(len(directed), 1)
+        self.assertEqual(directed[0].allowed, ("CONTRAINDICATED_FOR",))
+
+    def test_an_earlier_not_for_does_not_cancel_a_later_treats(self) -> None:
+        text = "Metformin is not for type 1 diabetes. It treats type 2 diabetes."
+        first = text.index("type 1 diabetes")
+        second = text.index("type 2 diabetes")
+        drug = text.index("Metformin")
+        spans = [
+            span("Metformin", "Medication", drug, drug + len("Metformin")),
+            span("type 1 diabetes", "Condition", first, first + len("type 1 diabetes")),
+            span("type 2 diabetes", "Condition", second, second + len("type 2 diabetes")),
+        ]
+        pairs, _rejected = candidate_pairs(text, spans)
+        blocked = [
+            pair for pair in pairs if pair.head.text == "Metformin" and pair.tail.text == "type 1 diabetes"
+        ]
+        treated = [
+            pair for pair in pairs if pair.head.text == "Metformin" and pair.tail.text == "type 2 diabetes"
+        ]
+        self.assertEqual(len(blocked), 1)
+        self.assertIn("CONTRAINDICATED_FOR", blocked[0].allowed)
+        self.assertNotIn("TREATS", blocked[0].allowed)
+        self.assertEqual(len(treated), 1)
+        self.assertIn("TREATS", treated[0].allowed)
+        self.assertNotIn("CONTRAINDICATED_FOR", treated[0].allowed)
+
     def test_take_insulin_counts_as_treatment(self) -> None:
         text = "Type 1 diabetes means you need to take insulin every day."
         insulin = text.index("insulin")
