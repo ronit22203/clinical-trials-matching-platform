@@ -79,6 +79,11 @@ const SNAPSHOT_STEPS: PipelineStep[] = [
 const SNAPSHOT_SLUG = "020357s034,021202s018lbl";
 const SNAPSHOT_OCR_PAGES = 31;
 
+function snapshotOcrSrc(page: number): string {
+  const name = `${SNAPSHOT_SLUG}_page_${String(page).padStart(3, "0")}_debug.png`;
+  return `/demo/ocr/${name}`;
+}
+
 // Word-level OCR bounding boxes
 // Heatmap grid — 6 columns × 9 rows of simulated confidence values
 const ENTITY_COLORS: Record<ChunkEntity["type"], { bg: string; text: string }> = {
@@ -791,10 +796,11 @@ export default function IngestionPane({
               OCR Debug Visualization
             </H5>
             <div style={{ fontSize: 12, lineHeight: 1.45, marginBottom: 8, color: "var(--text-dim)" }}>
-              Bounding boxes from the saved Surya pass on 020357s034,021202s018lbl.
+              Bounding boxes from the saved Surya pass on 020357s034,021202s018lbl. These pages ship with the UI because the hosted demo does not serve /api/ingest.
             </div>
             <OcrDebugViz
-              slug={SNAPSHOT_SLUG}
+              slug={null}
+              staticSrc={snapshotOcrSrc(snapshotOcrPage)}
               page={snapshotOcrPage}
               pageCount={SNAPSHOT_OCR_PAGES}
               onPageChange={setSnapshotOcrPage}
